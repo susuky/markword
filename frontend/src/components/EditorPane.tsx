@@ -283,7 +283,10 @@ export const EditorPane = forwardRef<EditorHandle, EditorPaneProps>(function Edi
             externalValueRef.current = nextValue
             onChangeRef.current(nextValue)
           }
-          if (typewriterRef.current && update.view.hasFocus && (update.docChanged || update.selectionSet)) {
+          if (typewriterRef.current && update.view.hasFocus
+            && update.state.selection.main.empty
+            && (update.docChanged || (update.selectionSet && update.startState.selection.main.empty))
+            && !update.transactions.some((transaction) => transaction.isUserEvent('select.pointer'))) {
             const position = update.state.selection.main.head
             update.view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'center' }) })
           }
