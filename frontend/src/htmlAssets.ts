@@ -1,3 +1,4 @@
+import { materializeHtmlRuntimeStructure } from './htmlRuntimeState'
 import { htmlLanguage } from '@codemirror/lang-html'
 import { parser as javascriptParser } from '@lezer/javascript'
 import type { SyntaxNode } from '@lezer/common'
@@ -274,6 +275,7 @@ async function dataUrl(blob: Blob) {
 /** Resolve resources for rendering/export while keeping the editable source and asset files intact. */
 export async function inlineHtmlAssets(source: string, assets: readonly HtmlAsset[], directory = '', options: { forPreview?: boolean } = {}) {
   if (options.forPreview) return inlineHtmlPage(source, assets, directory, options)
+  source = materializeHtmlRuntimeStructure(source)
   const dependencies = await htmlAssetDependencies(source, assets, directory)
   const pages = assets.filter(asset => dependencies.has(asset.path) && assetType(asset) === 'text/html')
   if (!pages.length) return inlineHtmlPage(source, assets, directory, options)
@@ -316,6 +318,7 @@ function appendPortablePages(source: string, pages: Record<string, string>) {
 }
 
 async function inlineHtmlPage(source: string, assets: readonly HtmlAsset[], directory = '', options: { forPreview?: boolean; pageLinks?: ReadonlySet<string> } = {}) {
+  if (!options.forPreview) source = materializeHtmlRuntimeStructure(source)
   const available = new Map(assets.map((asset) => [asset.path, asset]))
   const cached = new Map<string, string>()
   const code = new Map<string, string>()

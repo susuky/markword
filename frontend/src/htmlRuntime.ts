@@ -1,7 +1,7 @@
 import { getHtmlBlockId } from './htmlBlocks'
 
 export type HtmlRuntimeFocus = { id?: string; key?: string; source?: string; control: number; from: number | null; to: number | null; direction?: 'forward' | 'backward' | 'none'; scrollTop: number; scrollLeft: number; scrollX: number; scrollY: number }
-export type HtmlRenderSnapshot = { html: string; dynamicIds: string[]; interacted?: boolean; editedTextIds?: string[]; focus?: HtmlRuntimeFocus }
+export type HtmlRenderSnapshot = { html: string; dynamicIds: string[]; interacted?: boolean; editedTextIds?: string[]; editedStructureIds?: string[]; focus?: HtmlRuntimeFocus }
 
 const CHANNEL = 'markword-html-runtime'
 const CAPTURE_TIMEOUT = 3000
@@ -57,6 +57,7 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
     });
     const dynamicIds = new Set();
     const editedTextIds = new Set();
+    const editedStructureIds = new Set();
     let timer;
     let loaded = false;
     let interacted = false;
@@ -85,7 +86,11 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
         if (!element || element.closest('script, style, [' + runtimeAttribute + ']')) continue;
         let original = element;
         while (original && originals.get(original.getAttribute(sourceAttribute)) !== original) original = original.parentElement;
-        if (original) dynamicIds.add(original.getAttribute(sourceAttribute));
+        if (original) {
+          const id = original.getAttribute(sourceAttribute);
+          dynamicIds.add(id);
+          if (interacted && mutation.type === 'childList' && [...mutation.addedNodes, ...mutation.removedNodes].some(node => node.nodeType === 1 && !isRuntimeNode(node))) editedStructureIds.add(id);
+        }
       }
     };
     const capture = (requestId) => {
@@ -125,7 +130,7 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
         from: active.selectionStart ?? null, to: active.selectionEnd ?? null, direction: active.selectionDirection ?? undefined,
         scrollTop: active.scrollTop, scrollLeft: active.scrollLeft, scrollX: window.scrollX, scrollY: window.scrollY
       } : undefined;
-      send({ channel, kind: 'snapshot', html: '<!doctype html>\\n' + copy.outerHTML, dynamicIds: [...dynamicIds], editedTextIds: [...editedTextIds], interacted, requestId, focus }, '*');
+      send({ channel, kind: 'snapshot', html: '<!doctype html>\\n' + copy.outerHTML, dynamicIds: [...dynamicIds], editedTextIds: [...editedTextIds], editedStructureIds: [...editedStructureIds], interacted, requestId, focus }, '*');
     };
     const schedule = () => {
       if (!loaded) return;
@@ -243,7 +248,7 @@ export function subscribeHtmlRuntime(
     if (message.kind !== 'snapshot' || typeof message.html !== 'string' || !Array.isArray(message.dynamicIds) || !message.dynamicIds.every((id: unknown) => typeof id === 'string')) return
     received = true
     window.clearTimeout(timeout)
-    onSnapshot({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [], focus: message.focus })
+    onSnapshot({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [], editedStructureIds: Array.isArray(message.editedStructureIds) ? message.editedStructureIds.filter((id: unknown) => typeof id === 'string') : [], focus: message.focus })
   }
   window.addEventListener('message', receive)
   return () => {
@@ -267,7 +272,7 @@ export function captureHtmlRuntime(frame: HTMLIFrameElement): Promise<HtmlRender
       const message = event.data
       if (typeof message.html !== 'string' || !Array.isArray(message.dynamicIds) || !message.dynamicIds.every((id: unknown) => typeof id === 'string')) return
       cleanup()
-      resolve({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [], focus: message.focus })
+      resolve({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [], editedStructureIds: Array.isArray(message.editedStructureIds) ? message.editedStructureIds.filter((id: unknown) => typeof id === 'string') : [], focus: message.focus })
     }
     const timeout = window.setTimeout(() => { cleanup(); reject(new Error('Could not read the current page state. Try saving again.')) }, CAPTURE_TIMEOUT)
     window.addEventListener('message', receive)

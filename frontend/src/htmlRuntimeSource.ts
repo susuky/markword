@@ -34,7 +34,7 @@ export function runtimeSource(source: string) {
   })
   return {
     document,
-    serialize() {
+    serialize(regions: ReadonlySet<Element> = new Set()) {
       const edits: { from: number; to: number; insert: string }[] = []
       for (const binding of bindings) {
         const { element, node, open, attributes, html } = binding
@@ -57,7 +57,7 @@ export function runtimeSource(source: string) {
             edits.push({ from: at, to: at, insert: ' ' + insert })
           }
         }
-        if (html !== element.innerHTML && (element.children.length === 0 || element.matches('textarea, [contenteditable]'))) {
+        if (html !== element.innerHTML && (element.children.length === 0 || element.matches('textarea, [contenteditable]') || regions.has(element))) {
           const close = node.getChild('CloseTag')
           edits.push({ from: open.to, to: close?.from ?? node.to, insert: element.innerHTML })
         }
