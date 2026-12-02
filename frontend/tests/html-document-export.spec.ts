@@ -56,6 +56,7 @@ test('HTML exports capture the current interaction, inline local assets and keep
   await frame.locator('#calculate').click()
   await frame.locator('#calculate').click()
   await expect(frame.locator('#runs')).toHaveText('2')
+  await expect(frame.locator('#memo')).toHaveValue('Latest note')
 
   for (const format of ['PDF', 'Word']) {
     await page.getByRole('button', { name: 'Export', exact: true }).click()
@@ -98,7 +99,42 @@ test('HTML exports capture the current interaction, inline local assets and keep
   await expect(frame.locator('#runs')).toHaveText('2')
   await frame.locator('#calculate').click()
   await expect(frame.locator('#runs')).toHaveText('3')
+  await expect(frame.locator('#memo')).toHaveValue('Latest note')
 })
+
+for (const width of [1440, 390]) {
+  test('rapid report edits survive saving and reopening on another device at ' + width + 'px', async ({ page, browser }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await openReport(page)
+    await page.getByRole('button', { name: 'Interactive preview', exact: true }).click()
+    const frame = runtime(page)
+    for (let edit = 1; edit <= 5; edit++) {
+      await frame.locator('#qty').fill(String(10 + edit))
+      await frame.locator('#plan').selectOption(edit % 2 ? 'express' : 'standard')
+      await frame.locator('#memo').fill('第 ' + edit + ' 次備註：保留最新內容\nNext line')
+      await frame.locator('#calculate').click()
+      await expect(frame.locator('#total')).toHaveText(String((10 + edit) * 125))
+      await expect(frame.locator('#runs')).toHaveText(String(edit))
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.locator('.save-status')).toHaveText('Saved locally')
+      await expect(frame.locator('#memo')).toHaveValue('第 ' + edit + ' 次備註：保留最新內容\nNext line')
+      await expect(frame.locator('#runs')).toHaveText(String(edit))
+    }
+
+    const other = await browser.newContext({ viewport: { width: width === 1440 ? 390 : 1440, height: 900 }, locale: 'en' })
+    try {
+      const reopened = await other.newPage()
+      await reopened.goto(page.url())
+      await expect(reopened.frameLocator('iframe[title="HTML page preview"]').locator('#memo')).toHaveValue('第 5 次備註：保留最新內容\nNext line')
+      await reopened.getByRole('button', { name: 'Interactive preview', exact: true }).click()
+      await expect(runtime(reopened).locator('#memo')).toHaveValue('第 5 次備註：保留最新內容\nNext line')
+      await expect(runtime(reopened).locator('#qty')).toHaveValue('15')
+      await expect(runtime(reopened).locator('#plan')).toHaveValue('express')
+      await expect(runtime(reopened).locator('#total')).toHaveText('1875')
+      await expect(runtime(reopened).locator('h1')).toHaveCSS('color', 'rgb(173, 21, 57)')
+    } finally { await other.close() }
+  })
+}
 
 test('HTML settings preview uses the same page content and export settings', async ({ page }) => {
   let payload: Record<string, unknown> | undefined

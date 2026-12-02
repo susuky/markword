@@ -7,7 +7,7 @@ import { findNext, openSearchPanel, SearchQuery, setSearchQuery } from '@codemir
 import { Compartment, EditorSelection, EditorState, Prec, Transaction, type ChangeSet } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n'
 import { continueMarkdownLine, enterToggleSummary, removeMarkdownMarker, renumberAfterDeletion } from '../editorCommands'
@@ -370,7 +370,9 @@ export const EditorPane = forwardRef<EditorHandle, EditorPaneProps>(function Edi
     viewRef.current?.contentDOM.setAttribute('aria-label', t('Source editor'))
   }, [t])
 
-  useEffect(() => {
+  // Apply committed props before another preview input can update CodeMirror.
+  // A passive effect can otherwise write an older render over that newer edit.
+  useLayoutEffect(() => {
     const view = viewRef.current
     if (!view) return
     const next = view.state.toText(value).toString()

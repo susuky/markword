@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { inlineHtmlAssets, referencedHtmlAssetPaths } from '../htmlAssets'
 import { listAssets } from '../storage'
 import { captureHtmlRuntime, createHtmlRuntimeDocument, subscribeHtmlRuntime, restoreHtmlRuntimeFocus, type HtmlRuntimeFocus, type HtmlRenderSnapshot } from '../htmlRuntime'
@@ -24,7 +24,9 @@ export function HtmlRuntimePreview({ value, title, onSnapshot, onError, ref }: {
   useImperativeHandle(ref, () => ({
     capture: () => frameRef.current && !loading.current && latestValue.current === appliedSource.current ? captureHtmlRuntime(frameRef.current) : Promise.reject(new Error('The HTML page is still loading.')),
   }), [])
-  useEffect(() => {
+  // Resolve committed source before the next runtime snapshot is accepted.
+  // A delayed effect could otherwise reload the frame with an older value.
+  useLayoutEffect(() => {
     if (srcDoc && value === appliedSource.current) return
     const frame = frameRef.current
     const focus = frame && srcDoc && !loading.current && frame.ownerDocument.activeElement === frame
