@@ -28,6 +28,9 @@ DEFAULT_DATABASE = Path(__file__).resolve().parent.parent / "data" / "markword.s
 Metadata = dict[str, str | int | float | bool | None]
 MAX_REVISIONS = 120
 _database_initialization_lock = Lock()
+# SQLite 3.51.0/1 can deadlock when a WAL connection opens during another close.
+# Serialize those native calls while allowing queries and transactions to overlap.
+_connection_lifecycle_lock = Lock()
 _initialized_databases: set[Path] = set()
 
 
@@ -99,7 +102,8 @@ def initialize_database(path: Path) -> None:
         if path in _initialized_databases:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(path, timeout=15)
+        with _connection_lifecycle_lock:
+            connection = sqlite3.connect(path, timeout=15)
         try:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript("""
@@ -130,7 +134,8 @@ def initialize_database(path: Path) -> None:
             );
             """)
         finally:
-            connection.close()
+            with _connection_lifecycle_lock:
+                connection.close()
         _initialized_databases.add(path)
 
 
@@ -138,7 +143,8 @@ def initialize_database(path: Path) -> None:
 def database(*, write: bool = False):
     path = Path(os.getenv("MARKWORD_DATABASE_PATH", str(DEFAULT_DATABASE))).expanduser().resolve()
     initialize_database(path)
-    connection = sqlite3.connect(path, timeout=15)
+    with _connection_lifecycle_lock:
+        connection = sqlite3.connect(path, timeout=15)
     connection.row_factory = sqlite3.Row
     try:
         connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -148,7 +154,8 @@ def database(*, write: bool = False):
         connection.rollback()
         raise
     finally:
-        connection.close()
+        with _connection_lifecycle_lock:
+            connection.close()
 
 
 def encoded(value) -> str:
