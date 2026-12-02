@@ -66,7 +66,7 @@ test('mobile toolbar and preview menus stay reachable when collapsed', async ({ 
   await page.goto('/')
   await page.locator('.cm-content').fill('# Mobile note')
   await page.getByRole('button', { name: 'Hide toolbar', exact: true }).click()
-  await page.getByRole('tab', { name: 'Preview', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   await page.locator('.markdown-body h1 [contenteditable]').fill('Edited on mobile')
   await page.getByRole('button', { name: 'Show toolbar', exact: true }).click()
   await page.getByRole('button', { name: 'Preview editing tools', exact: true }).click()
@@ -77,7 +77,7 @@ test('mobile toolbar and preview menus stay reachable when collapsed', async ({ 
   expect(menu.x + menu.width).toBeLessThanOrEqual(375)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('navigation', { name: 'Workspace tools' })).toBeVisible()
-  await page.getByRole('tab', { name: 'Editor', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Source|Editor)$/, exact: true }).click()
   await expect(page.locator('.cm-content')).toContainText('Edited on mobile')
   for (const width of [320, 375, 812]) {
     await page.setViewportSize({ width, height: 812 })

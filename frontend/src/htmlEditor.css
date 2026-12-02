@@ -100,3 +100,44 @@
 }
 
 @container html-editor (min-width: 961px) { .html-workbench.has-data { grid-template-columns: 200px minmax(0, 1fr) 300px; } .html-workbench.is-interactive.has-data { grid-template-columns: minmax(0, 1fr) 300px; } }
+
+
+/* Keep the first action in the writing canvas, not in the outline. */
+.html-empty-canvas { position: absolute; inset: 0 0 0 200px; display: flex; align-items: center; justify-content: center; gap: 10px; pointer-events: none; }
+.html-empty-canvas button { pointer-events: auto; }
+.html-start-writing { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.html-start-writing:hover { background: var(--accent-soft); }
+@container html-editor (max-width: 960px) { .html-empty-canvas { inset-inline-start: 0; } }
+
+/* Keep editing controls together on small screens. */
+.html-table-tools { display: grid; gap: 12px; grid-column: 1 / -1; }
+.html-table-position, .html-table-buttons { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+.html-table-buttons button { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 38px; padding: 7px 5px; border: 1px solid var(--border); border-radius: 5px; color: var(--text); background: var(--surface); font: inherit; font-size: 12px; cursor: pointer; }
+.html-table-buttons button:disabled { opacity: .45; cursor: default; }
+.html-table-buttons button:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
+.html-empty-canvas { flex-wrap: wrap; align-content: center; padding: 24px; }
+@container html-editor (max-width:640px) {
+ .html-table-tools { grid-template-columns: 1fr 1fr; }
+ .html-table-position, .html-table-buttons { grid-column: 1 / -1; }
+ .html-table-buttons button { min-height:44px; font-size:13px; }
+ .html-block-settings { max-height: min(36dvh,280px); }
+ .html-block-settings > header { position: sticky; top:0; z-index:1; background:var(--surface-soft); }
+}
+
+@container html-editor (max-width:640px) {
+  .html-edit-toolbar { flex-wrap: nowrap; gap:4px; min-height:52px; padding:4px 6px; }
+  .html-edit-toolbar > .toolbar-button { flex:0 0 44px; padding-inline:0; }
+  .html-add-content { flex:1 1 120px; width:0; min-width:0; max-width:138px; padding-inline:6px; }
+}
+
+/* The canvas keeps the larger share while the settings remain scrollable. */
+@container html-editor (max-width:640px) {
+  .html-preview-pane[data-settings-open=true] > .html-text-tools { display:none; }
+  .html-workbench.has-settings, .html-workbench.is-interactive.has-settings { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,3fr) minmax(112px,2fr); overflow:hidden; }
+  .html-block-settings, .html-data-panel { height:auto; max-height:none; min-height:0; overscroll-behavior:contain; }
+  .html-block-settings[data-table=true] { display:flex; flex-direction:column; }
+  .html-block-settings[data-table=true] > header { order:0; }
+  .html-block-settings[data-table=true] > .html-block-fields { order:1; flex:none; padding-top:8px; }
+  .html-block-settings[data-table=true] > .html-block-actions { order:2; flex:none; }
+  .html-block-settings[data-table=true] .html-table-buttons:first-child { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

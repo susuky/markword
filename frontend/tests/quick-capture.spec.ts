@@ -15,7 +15,9 @@ async function seedDocument(request: APIRequestContext, content: string) {
 
 async function startAt(page: Page, id: string) {
   await page.addInitScript((documentId) => {
+    if (window !== window.top) return
     localStorage.setItem('markword.preference.active-document', JSON.stringify(documentId))
+    localStorage.setItem('markword.preference.show-source', 'true')
   }, id)
   await page.goto('/')
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
@@ -36,7 +38,7 @@ test('Ctrl+S and Save persist the latest capture in the shared database without 
   const first = '# Quick capture\n\nSave immediately with Ctrl+S.'
   await page.locator('.cm-content').fill(first)
   await Promise.all([
-    page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith(`/api/workspace/drafts/${id}`)),
+    page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith(`/api/workspace/drafts/${id}/sync`)),
     page.keyboard.press('Control+s'),
   ])
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
@@ -143,7 +145,7 @@ test('three captures remain in the open sidebar while switching, importing, and 
   await expect(library(page)).toHaveCount(0)
 })
 
-test('Ctrl+S keeps conflicting captures as separate documents', async ({ page, request, browser }) => {
+test('Ctrl+S saves into the same document after another browser edits it', async ({ page, request, browser }) => {
   const title = `Conflicting ${randomUUID().slice(0, 8)}`
   const id = await seedDocument(request, `# ${title}\n\nInitial capture.`)
   await startAt(page, id)
@@ -156,21 +158,23 @@ test('Ctrl+S keeps conflicting captures as separate documents', async ({ page, r
     await other.locator('.cm-content').fill(first)
     await other.keyboard.press('Control+s')
     await expect(other.locator('.save-status')).toHaveText('Saved locally')
-    const second = `# ${title}\n\nKeep this capture too.`
+    await expect.poll(() => source(page)).toBe(first)
+    const second = first + '\n\nKeep this capture too.'
     await page.locator('.cm-content').fill(second)
     await page.keyboard.press('Control+s')
-    await expect(page.locator('.document-heading')).toContainText(`Copy of ${title}`)
+    await expect(page.locator('.document-heading')).toContainText(title)
     await expect(page.locator('.save-status')).toHaveText('Saved locally')
     await expect(library(page)).toBeVisible()
     await expect.poll(() => source(page)).toBe(second)
-    const copyId = await page.evaluate(() => JSON.parse(localStorage.getItem('markword.preference.active-document')!))
-    expect(copyId).not.toBe(id)
-    expect((await (await request.get(`/api/workspace/drafts/${id}`)).json()).content).toBe(first)
-    expect((await (await request.get(`/api/workspace/drafts/${copyId}`)).json()).content).toBe(second)
+    const activeId = await page.evaluate(() => JSON.parse(localStorage.getItem('markword.preference.active-document')!))
+    expect(activeId).toBe(id)
+    await expect.poll(() => source(other)).toBe(second)
+    expect((await (await request.get(`/api/workspace/drafts/${id}`)).json()).content).toBe(second)
+    expect(await (await request.get('/api/workspace/drafts')).json()).toHaveLength(1)
   } finally { await independent.close() }
 })
 
-test('mobile navigation stays open after selection and closes explicitly', async ({ page, request }, testInfo) => {
+test('mobile navigation closes after selection and reopens with the current document', async ({ page, request }, testInfo) => {
   const first = `Mobile ${randomUUID().slice(0, 8)}`
   const firstId = await seedDocument(request, `# ${first}`)
   const second = `${first} second`
@@ -180,6 +184,8 @@ test('mobile navigation stays open after selection and closes explicitly', async
   await page.locator('.documents-trigger').click()
   await documentButton(page, second).click()
   await expect(page.locator('.document-heading')).toContainText(second)
+  await expect(library(page)).toHaveCount(0)
+  await page.locator('.documents-trigger').click()
   await expect(page.getByRole('dialog', { name: 'Documents', exact: true })).toBeVisible()
   await expect(documentButton(page, second)).toHaveAttribute('aria-current', 'page')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

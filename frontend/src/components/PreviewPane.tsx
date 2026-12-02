@@ -27,6 +27,7 @@ import { BlockControls } from './BlockControls'
 import { blockAction, documentBlocks, foldBlock } from '../blockOperations'
 import { prepareTableResize } from '../previewTableResize'
 import type { TableLayout } from '../tableLayout'
+import { textChanges } from '../textChanges'
 
 export interface PreviewHandle {
   scrollToLine: (line: number, atEnd?: boolean) => void
@@ -53,6 +54,18 @@ interface PreviewPaneProps {
 
 interface PreviewFocus extends BlockChange {
   caret?: { field: number; from: number; to: number }
+  scrollTop?: number
+}
+
+interface InlineFocus {
+  line: number
+  leaf: number
+  from: number
+  to: number
+  source?: string
+  text?: string
+  tag?: string
+  code?: boolean
   scrollTop?: number
 }
 
@@ -199,6 +212,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
   const mermaidSvgCacheRef = useRef(new Map<string, string>())
   const [lightboxMedia, setLightboxMedia] = useState<LightboxMedia | null>(null)
   const emittedRef = useRef<string | null>(null)
+  const displayedSourceRef = useRef(markdown)
   const renderingRef = useRef<{ source: string; html: string; locale: string; mode: DocumentMode; editing: boolean; version: number } | null>(null)
   const editingModelRef = useRef<ReturnType<typeof prepareMarkdownEditing> | null>(null)
   const changeRef = useRef(onVisualChange)
@@ -222,11 +236,12 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
   const sourceFocusRef = useRef<number | null>(null)
   const inlineRef = useRef<HTMLDivElement>(null)
   const composingRef = useRef(false)
+  const compositionFrameRef = useRef<number | null>(null)
   const [inlineSelection, setInlineSelection] = useState<{ selection: InlineSelection; source: string; top: number; left: number } | null>(null)
   const [inlineLink, setInlineLink] = useState<typeof inlineSelection>(null)
   const [inlineUrl, setInlineUrl] = useState('')
   const [inlineLinkError, setInlineLinkError] = useState(false)
-  const inlineFocusRef = useRef<{ line: number; leaf: number; from: number; to: number } | null>(null)
+  const inlineFocusRef = useRef<InlineFocus | null>(null)
   const openBlockMenu = useCallback((target: HTMLElement | null, replace = false, position?: { offset: number; source: string }) => {
     blockMenuReturnRef.current = document.activeElement as HTMLElement | null
     setBlockMenu({ target, replace, position })
@@ -234,7 +249,9 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
   const closeBlockMenu = () => { setBlockMenu(null); blockMenuReturnRef.current?.focus() }
   const rendering = useMemo(() => {
     const current = renderingRef.current
-    // Keep the live DOM and caret for our own edits; external changes rebuild the preview.
+    // The browser owns the composing DOM until its final input event arrives.
+    if (composingRef.current && current) return current
+    // Keep the live DOM and caret for our own edits.
     if (markdown === emittedRef.current && current?.locale === locale && current.mode === mode && current.editing === editing && current.version === structureVersion) return current
     emittedRef.current = null
     const html = editing && !markdown.trim() ? '<p data-source-start="1" data-source-end="1"></p>' : renderMarkdown(markdown, mode)
@@ -244,6 +261,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
 
   useLayoutEffect(() => {
     renderingRef.current = rendering
+    displayedSourceRef.current = rendering.source
     const content = contentRef.current
     if (!content) return
     // Local images reload after rebuilding; keep their space until the blob is ready.
@@ -305,7 +323,10 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
     return editingModelRef.current?.update(target, (next, previous) => {
       // Set this before React receives the change so an echo cannot replace the caret.
       emittedRef.current = next
-      if (changeRef.current?.(next, previous, target)) return true
+      if (changeRef.current?.(next, previous, target)) {
+        displayedSourceRef.current = next
+        return true
+      }
       emittedRef.current = null
       return false
     }) ?? false
@@ -660,6 +681,8 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
     setInlineLink(null)
     setInlineSelection(null)
     if (!editing || !contentRef.current) return
+    const content = contentRef.current
+    const scroll = scrollRef.current
     const pending = pendingFocusRef.current
     if (pending) {
       const toggle = contentRef.current.querySelector<HTMLElement>(`details[data-source-start="${pending.line}"]`)
@@ -691,15 +714,53 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
     const inlineFocus = inlineFocusRef.current
     if (inlineFocus) {
       inlineFocusRef.current = null
-      const block = contentRef.current.querySelector<HTMLElement>(`[data-source-start="${inlineFocus.line}"]`)
+      let line = inlineFocus.line
+      if (inlineFocus.source !== undefined) {
+        const from = lineOffsets(inlineFocus.source)[line - 1] ?? 0
+        const position = textChanges(inlineFocus.source, rendering.source).mapPos(from, 1)
+        line = rendering.source.slice(0, position).split('\n').length
+      }
+      const block = contentRef.current.querySelector<HTMLElement>(`${inlineFocus.code ? 'pre' : inlineFocus.tag ?? ''}[data-source-start="${line}"]`)
       const leaves = block ? [block, ...block.querySelectorAll<HTMLElement>('p, li, h1, h2, h3, h4, h5, h6, summary')].filter((element) => element.matches('p, li, h1, h2, h3, h4, h5, h6, summary')) : []
-      if (leaves[inlineFocus.leaf]) restoreInlineSelection(leaves[inlineFocus.leaf], inlineFocus.from, inlineFocus.to)
+      const code = inlineFocus.code ? block?.querySelector<HTMLElement>('[data-markdown-edit-code]') : null
+      const leaf = code ?? leaves[inlineFocus.leaf]
+      if (leaf) {
+        const changes = inlineFocus.text === undefined ? null : textChanges(inlineFocus.text, leaf.textContent ?? '')
+        const from = changes?.mapPos(inlineFocus.from, 1) ?? inlineFocus.from
+        const to = changes?.mapPos(inlineFocus.to, 1) ?? inlineFocus.to
+        if (code) {
+          beginCodeEdit(code)
+          code.parentElement?.querySelector<HTMLTextAreaElement>('[data-markdown-code-input]')?.setSelectionRange(from, to)
+        } else restoreInlineSelection(leaf, from, to)
+      } else focusPreviewBlock(contentRef.current, line)
+      if (scrollRef.current && inlineFocus.scrollTop !== undefined) scrollRef.current.scrollTop = inlineFocus.scrollTop
     }
-    return () => { model.dispose(); editingModelRef.current = null }
+    return () => {
+      const root = content
+      const active = document.activeElement as HTMLElement | null
+      if (root?.contains(active) && !inlineFocusRef.current && !pendingFocusRef.current) {
+        const source = displayedSourceRef.current
+        const scrollTop = scroll?.scrollTop
+        if (active instanceof HTMLTextAreaElement && active.matches('[data-markdown-code-input]')) {
+          inlineFocusRef.current = { line: Number(active.closest<HTMLElement>('pre')?.dataset.sourceStart), leaf: 0, from: active.selectionStart, to: active.selectionEnd, source, text: active.value, code: true, scrollTop }
+        } else {
+          const selection = readInlineSelection(root, true)
+          const block = selection && rootBlock(root, selection.leaf)
+          if (selection && block) {
+            const leaves = [block, ...block.querySelectorAll<HTMLElement>('p, li, h1, h2, h3, h4, h5, h6, summary')].filter((element) => element.matches('p, li, h1, h2, h3, h4, h5, h6, summary'))
+            const anchored = selection.leaf.hasAttribute('data-source-start')
+            inlineFocusRef.current = { line: Number(anchored ? selection.leaf.dataset.sourceStart : block.dataset.sourceStart), leaf: anchored ? 0 : leaves.indexOf(selection.leaf), tag: anchored ? selection.leaf.tagName.toLowerCase() : undefined, from: selection.from, to: selection.to, source, text: selection.leaf.textContent ?? '', scrollTop }
+          }
+        }
+      }
+      model.dispose()
+      editingModelRef.current = null
+    }
   }, [editing, rendering, t, onEditTable])
 
   useEffect(() => () => {
     if (layoutFrameRef.current !== null) window.cancelAnimationFrame(layoutFrameRef.current)
+    if (compositionFrameRef.current !== null) window.cancelAnimationFrame(compositionFrameRef.current)
   }, [])
 
   const handleScroll = () => {
@@ -990,8 +1051,19 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
               const target = event.target as HTMLElement
               if (event.key === ' ' && target.isContentEditable && target.closest('summary')) event.preventDefault()
             } : undefined}
-            onCompositionStart={() => { composingRef.current = true; setInlineSelection(null) }}
-            onCompositionEnd={() => { composingRef.current = false }}
+            onCompositionStart={() => {
+              if (compositionFrameRef.current !== null) window.cancelAnimationFrame(compositionFrameRef.current)
+              composingRef.current = true
+              setInlineSelection(null)
+            }}
+            onCompositionEnd={(event) => {
+              if (editing) publishVisualEdit(event.target as Element)
+              compositionFrameRef.current = window.requestAnimationFrame(() => {
+                compositionFrameRef.current = null
+                composingRef.current = false
+                if (displayedSourceRef.current !== markdownRef.current) setStructureVersion((version) => version + 1)
+              })
+            }}
             onBlur={(event) => {
               const input = event.target as HTMLElement
               if (!input.matches('[data-markdown-code-input]')) return

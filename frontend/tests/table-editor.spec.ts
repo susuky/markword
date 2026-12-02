@@ -304,7 +304,7 @@ test('table editor fits a phone and keeps its actions visible in Traditional Chi
   expect(await page.locator('.pane--editor .pane-header').evaluate((element) =>
     Math.max(...Array.from(element.querySelectorAll('button, select'), (control) => control.getBoundingClientRect().right)),
   )).toBeLessThanOrEqual(320)
-  await page.getByRole('tab', { name: '預覽', exact: true }).click()
+  await page.getByRole('tab', { name: '書寫', exact: true }).click()
   await page.locator('.markdown-body table').dblclick()
   await expect(page.getByRole('dialog', { name: '編輯表格', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '套用變更', exact: true })).toBeInViewport()

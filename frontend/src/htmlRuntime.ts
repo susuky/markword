@@ -1,13 +1,13 @@
 import { getHtmlBlockId } from './htmlBlocks'
 
-export type HtmlRenderSnapshot = { html: string; dynamicIds: string[] }
+export type HtmlRenderSnapshot = { html: string; dynamicIds: string[]; interacted?: boolean; editedTextIds?: string[] }
 
 const CHANNEL = 'markword-html-runtime'
 const SOURCE_ATTRIBUTE = 'data-markword-source-id'
 const RUNTIME_ATTRIBUTE = 'data-markword-runtime'
 const SCRIPT_ATTRIBUTE = 'data-markword-runtime-script'
 const SCRIPT_TYPE_ATTRIBUTE = 'data-markword-runtime-type'
-const POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https: http:; img-src data: blob: https: http:; font-src data: https: http:; media-src data: blob: https: http:; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+const POLICY = "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline' data: https: http:; img-src data: blob: https: http:; font-src data: https: http:; media-src data: blob: https: http:; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
 
 function isExecutableScript(script: HTMLScriptElement) {
   const type = script.type.trim().toLowerCase()
@@ -54,8 +54,10 @@ function runtimeDocument(source: string) {
       if (event.source === parent && event.data?.channel === channel && event.data.kind === 'ping') send({ channel, kind: 'pong', sequence: event.data.sequence }, '*');
     });
     const dynamicIds = new Set();
+    const editedTextIds = new Set();
     let timer;
     let loaded = false;
+    let interacted = false;
     const isRuntimeNode = node => node.nodeType === 1 && (node.tagName === 'SCRIPT' || node.hasAttribute(runtimeAttribute));
     const record = records => {
       for (const mutation of records) {
@@ -68,7 +70,7 @@ function runtimeDocument(source: string) {
         if (original) dynamicIds.add(original.getAttribute(sourceAttribute));
       }
     };
-    const capture = () => {
+    const capture = (requestId) => {
       record(observer.takeRecords());
       const copy = document.documentElement.cloneNode(true);
       const liveSources = document.querySelectorAll('[' + sourceAttribute + ']');
@@ -98,14 +100,31 @@ function runtimeDocument(source: string) {
         element.removeAttribute(scriptAttribute);
         element.removeAttribute(scriptTypeAttribute);
       });
-      send({ channel, kind: 'snapshot', html: '<!doctype html>\\n' + copy.outerHTML, dynamicIds: [...dynamicIds] }, '*');
+      send({ channel, kind: 'snapshot', html: '<!doctype html>\\n' + copy.outerHTML, dynamicIds: [...dynamicIds], editedTextIds: [...editedTextIds], interacted, requestId }, '*');
     };
     const schedule = () => { if (loaded) { clearTimeout(timer); timer = setTimeout(capture, 80); } };
     const observer = new MutationObserver(records => { record(records); schedule(); });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
-    document.addEventListener('input', schedule, true);
-    document.addEventListener('change', schedule, true);
-    document.addEventListener('click', schedule, true);
+    const interaction = () => {
+      interacted = true;
+      // A microtask sees synchronous page handlers without waiting for the
+      // debounce used by background chart/DOM mutations.
+      queueMicrotask(() => { if (loaded) capture(); });
+    };
+    document.addEventListener('input', event => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.isContentEditable && target.hasAttribute('contenteditable')) {
+        const id = target.getAttribute(sourceAttribute);
+        if (originals.get(id) === target) editedTextIds.add(id);
+      }
+      interaction();
+    }, true);
+    document.addEventListener('change', interaction, true);
+    document.addEventListener('click', interaction, true);
+    document.addEventListener('reset', () => { interacted = true; setTimeout(capture, 0); }, true);
+    window.addEventListener('message', event => {
+      if (event.source === parent && event.data?.channel === channel && event.data.kind === 'capture') capture(event.data.requestId);
+    });
     document.addEventListener('submit', event => event.preventDefault(), true);
     document.addEventListener('click', event => {
       const anchor = event.target.closest && event.target.closest('a[href]');
@@ -144,6 +163,10 @@ export function createHtmlRuntimeDocument(source: string) {
     let sequence = 0;
     let checkTimer;
     window.addEventListener('message', event => {
+      if (event.source === parent && event.data?.channel === channel && event.data.kind === 'capture') {
+        frame.contentWindow.postMessage(event.data, '*');
+        return;
+      }
       if (event.source !== frame.contentWindow || !event.data || event.data.channel !== channel) return;
       if (event.data.kind === 'pong') { if (event.data.sequence === sequence) clearTimeout(checkTimer); return; }
       parent.postMessage(event.data, '*');
@@ -173,13 +196,32 @@ export function subscribeHtmlRuntime(
     if (message.kind !== 'snapshot' || typeof message.html !== 'string' || !Array.isArray(message.dynamicIds) || !message.dynamicIds.every((id: unknown) => typeof id === 'string')) return
     received = true
     window.clearTimeout(timeout)
-    onSnapshot({ html: message.html, dynamicIds: message.dynamicIds })
+    onSnapshot({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [] })
   }
   window.addEventListener('message', receive)
   return () => {
     window.clearTimeout(timeout)
     window.removeEventListener('message', receive)
   }
+}
+
+let captureSequence = 0
+
+export function captureHtmlRuntime(frame: HTMLIFrameElement): Promise<HtmlRenderSnapshot> {
+  return new Promise((resolve, reject) => {
+    const requestId = ++captureSequence
+    const cleanup = () => { window.clearTimeout(timeout); window.removeEventListener('message', receive) }
+    const receive = (event: MessageEvent) => {
+      if (event.source !== frame.contentWindow || event.data?.channel !== CHANNEL || event.data.kind !== 'snapshot' || event.data.requestId !== requestId) return
+      const message = event.data
+      if (typeof message.html !== 'string' || !Array.isArray(message.dynamicIds) || !message.dynamicIds.every((id: unknown) => typeof id === 'string')) return
+      cleanup()
+      resolve({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [] })
+    }
+    const timeout = window.setTimeout(() => { cleanup(); reject(new Error('Could not read the current page state. Try saving again.')) }, 3000)
+    window.addEventListener('message', receive)
+    frame.contentWindow?.postMessage({ channel: CHANNEL, kind: 'capture', requestId }, '*')
+  })
 }
 
 export function renderHtmlDocument(source: string, signal?: AbortSignal): Promise<HtmlRenderSnapshot> {

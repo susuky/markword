@@ -14,7 +14,7 @@ process.env.MARKWORD_TEST_DATABASE ??= join(tmpdir(), `markword-shared-${randomU
 
 export default defineConfig({
   testDir: './tests',
-  testIgnore: ['quick-capture.spec.ts', 'shared-workspace.spec.ts'],
+  testIgnore: ['quick-capture.spec.ts', 'shared-workspace.spec.ts', 'collaboration.spec.ts'],
   workers: 1,
   outputDir: '/tmp/markword-playwright',
   use: {

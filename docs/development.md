@@ -142,6 +142,7 @@ uv run uvicorn backend.main:app --host 127.0.0.1 --port 27860
 | `GET` | `/api/themes` | 取得預覽主題 |
 | `GET` | `/api/workspace` | 讀取共用文件、版本與附件清單 |
 | `GET` / `POST` | `/api/workspace/drafts/{id}` | 讀取或保存文件；保存帶 `expectedVersion`，衝突回傳 409 |
+| `POST` | `/api/workspace/drafts/{id}/sync` | 交換 Yjs v1 的 Base64 `update`／`stateVector`；回傳合併後的 `draft`、差異 `update` 與伺服器 `stateVector` |
 | `POST` | `/api/workspace/import` | 原子合併舊瀏覽器資料，回傳文件 ID 對照 |
 | `POST` | `/api/workspace/restore` | 建立還原前版本並原子還原文件 |
 | `GET` / `POST` | `/api/workspace/assets` | 列出附件資訊或寫入附件 |

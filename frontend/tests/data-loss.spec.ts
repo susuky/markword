@@ -14,6 +14,13 @@ declare global {
 const notifyUpdate = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('markword:update-available')))
 const updateDialog = (page: Page) => page.getByRole('dialog', { name: 'Update available' })
 const openButton = (page: Page) => page.getByRole('button', { name: 'Open document or project', exact: true })
+const source = (page: Page) => page.locator('.editor-host .cm-line').allTextContents().then((lines) => lines.join('\n'))
+
+async function insert(page: Page, text: string, position: 'start' | 'end' = 'end') {
+  await page.locator('.cm-content').focus()
+  await page.keyboard.press(position === 'start' ? 'Control+Home' : 'Control+End')
+  await page.keyboard.insertText(text)
+}
 
 async function downloadedText(download: Download) {
   const chunks: Buffer[] = []
@@ -21,22 +28,77 @@ async function downloadedText(download: Download) {
   return Buffer.concat(chunks).toString()
 }
 
-test('updating saves the pending debounce before reloading', async ({ page }) => {
-  await page.addInitScript(() => {
-    const original = window.setTimeout.bind(window)
-    window.setTimeout = (handler, delay, ...args) => original(handler, delay === 350 ? 60_000 : delay, ...args)
-  })
+test('HTTP app updates detect a new deployment once and save edits before loading it', async ({ page, request }) => {
   await page.goto('/')
+  await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  const entry = await page.locator('script[type="module"][src]').first().getAttribute('src')
+  let deployed = false
+  let fail = false
+  let checks = 0
+  await page.route('**/index.html', async (route) => {
+    checks++
+    await route.fulfill(fail ? { status: 503 } : {
+      contentType: 'text/html',
+      body: `<script type="module" src="${deployed ? '/assets/new-deployment.js' : entry}"></script>`,
+    })
+  })
+  await page.evaluate(async () => {
+    const module = '/src/appUpdates.ts'
+    const { watchForAppUpdates } = await import(/* @vite-ignore */ module)
+    watchForAppUpdates()
+  })
+  await expect.poll(() => checks).toBe(1)
+  await expect(updateDialog(page)).toHaveCount(0)
+  fail = true
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect.poll(() => checks).toBe(2)
+  await expect(updateDialog(page)).toHaveCount(0)
+
+  fail = false
+  deployed = true
+  const latest = '# Keep edits when a deployment is detected'
+  await page.locator('.cm-content').fill(latest)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(updateDialog(page)).toBeVisible()
+  const notifiedAt = checks
+  await updateDialog(page).getByRole('button', { name: 'Later', exact: true }).click()
+  await page.clock.install()
+  await page.clock.runFor(61_000)
+  expect(checks).toBe(notifiedAt)
+  await expect(updateDialog(page)).toHaveCount(0)
+  await notifyUpdate(page)
+  const reloaded = page.waitForEvent('load')
+  await updateDialog(page).getByRole('button', { name: 'Save and update', exact: true }).click()
+  await reloaded
+  await expect.poll(() => source(page)).toBe(latest)
+  expect((await (await request.get('/api/workspace/drafts/current')).json()).content).toBe(latest)
+})
+
+test('updating waits for pending synchronization before reloading', async ({ page, request }) => {
+  await page.goto('/')
+  await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  let release!: () => void
+  let blocked = false
+  const ready = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/workspace/drafts/current/sync', async (route) => {
+    blocked = true
+    await ready
+    await route.continue()
+  })
   await page.locator('.cm-content').fill('# The very latest edit')
+  await expect.poll(() => blocked).toBe(true)
   await notifyUpdate(page)
   await expect(updateDialog(page)).toBeVisible()
   await expect(page.locator('.save-status')).toHaveText('Saving…')
   await expect(page.locator('.cm-content')).toHaveText('# The very latest edit')
   const reloaded = page.waitForEvent('load')
   await updateDialog(page).getByRole('button', { name: 'Save and update', exact: true }).click()
+  await expect(updateDialog(page)).toBeVisible()
+  release()
   await reloaded
   await expect(page.locator('.cm-content')).toHaveText('# The very latest edit')
   await expect(updateDialog(page)).toHaveCount(0)
+  expect((await (await request.get('/api/workspace/drafts/current')).json()).content).toBe('# The very latest edit')
 })
 
 test('failed update saves preserve edits, allow backups, and can be retried', async ({ page }, testInfo) => {
@@ -73,33 +135,44 @@ test('failed update saves preserve edits, allow backups, and can be retried', as
   expect(errors).toEqual([])
 })
 
-test('a conflicting update keeps both tab copies and offers a project backup on mobile', async ({ page, context }, testInfo) => {
+test('updating on mobile saves both tabs’ edits and offers a project backup before reloading', async ({ page, context, request }, testInfo) => {
   await page.goto('/')
-  await page.locator('.cm-content').fill('# Shared starting point')
+  const initial = '# Shared starting point'
+  await page.locator('.cm-content').fill(initial)
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
   const stale = await context.newPage()
   await stale.goto('/')
   await expect(stale.locator('.save-status')).toHaveText('Saved locally')
-  await page.locator('.cm-content').fill('# Newer saved copy')
+  const desktop = 'Desktop introduction.\n\n'
+  await insert(page, desktop, 'start')
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  await expect.poll(() => source(stale)).toBe(desktop + initial)
   await stale.setViewportSize({ width: 390, height: 844 })
   await stale.getByRole('button', { name: 'Switch to Traditional Chinese', exact: true }).click()
-  await stale.locator('.cm-content').fill('# 保留此分頁的修改')
+  const mobile = '\n\n保留此分頁的修改。'
+  await insert(stale, mobile)
   await notifyUpdate(stale)
   const dialog = stale.getByRole('dialog', { name: '有新版本可更新' })
-  await dialog.getByRole('button', { name: '儲存並更新', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('草稿無法儲存')
-  await expect(stale.locator('.save-status')).toContainText('其他分頁已更新')
-  await expect(stale.locator('.cm-content')).toHaveText('# 保留此分頁的修改')
+  await expect(dialog).toBeVisible()
   const backup = stale.waitForEvent('download')
   await dialog.getByRole('button', { name: '下載文件與資產庫 ZIP', exact: true }).click()
   expect((await backup).suggestedFilename()).toMatch(/\.markword\.zip$/)
   await expect(dialog).toBeVisible()
   expect(await stale.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
-  await stale.screenshot({ path: testInfo.outputPath('update-conflict-mobile.png') })
+  await stale.screenshot({ path: testInfo.outputPath('shared-update-mobile.png') })
+  const reloaded = stale.waitForEvent('load')
+  await dialog.getByRole('button', { name: '儲存並更新', exact: true }).click()
+  await reloaded
+  const merged = desktop + initial + mobile
+  await expect.poll(() => source(stale)).toBe(merged)
+  await expect(dialog).toHaveCount(0)
+  await expect(stale.locator('.save-status')).toHaveText('已儲存在本機')
+  await expect.poll(() => source(page)).toBe(merged)
   await page.reload()
-  await expect(page.locator('.cm-content')).toHaveText('# Newer saved copy')
+  await expect.poll(() => source(page)).toBe(merged)
+  expect((await (await request.get('/api/workspace/drafts/current')).json()).content).toBe(merged)
+  expect(await (await request.get('/api/workspace/drafts')).json()).toHaveLength(1)
 })
 
 const slowFiles = [
@@ -197,21 +270,32 @@ test('a failed pre-open backup keeps the current document and can be retried', a
   await expect(page.locator('.cm-content')).toHaveText('# Imported source')
 })
 
-test('a conflicting pre-open backup does not replace either tab copy', async ({ page, context }) => {
+test('opening a file preserves both tabs’ merged edits in the original document and its backup', async ({ page, context, request }) => {
   await page.goto('/')
-  await page.locator('.cm-content').fill('# Shared copy')
+  const original = '# Shared copy'
+  await page.locator('.cm-content').fill(original)
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
   const stale = await context.newPage()
   await stale.goto('/')
-  await expect(stale.locator('.cm-content')).toHaveText('# Shared copy')
-  await page.locator('.cm-content').fill('# Newer copy in another tab')
+  await expect.poll(() => source(stale)).toBe(original)
+  const remote = 'Written in the other tab.\n\n'
+  await insert(page, remote, 'start')
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
-  await stale.locator('.cm-content').fill('# Unsaved stale copy')
+  await expect.poll(() => source(stale)).toBe(remote + original)
+  const local = '\n\nKeep the final edit before opening.'
+  await insert(stale, local)
   await stale.locator('input[type=file]').first().setInputFiles(slowFiles[0])
-  await expect(stale.locator('.toast')).toContainText('It has not been replaced')
-  await expect(stale.locator('.cm-content')).toHaveText('# Unsaved stale copy')
+  await expect.poll(() => source(stale)).toBe('# Imported source')
+  const merged = remote + original + local
+  await expect.poll(() => source(page)).toBe(merged)
+  await stale.locator('.activity-rail').getByRole('button', { name: 'Documents', exact: true }).click()
+  await stale.locator('.document-list__open').filter({ has: stale.getByText('Shared copy', { exact: true }) }).click()
+  await expect.poll(() => source(stale)).toBe(merged)
   await page.reload()
-  await expect(page.locator('.cm-content')).toHaveText('# Newer copy in another tab')
+  await expect.poll(() => source(page)).toBe(merged)
+  const workspace = await (await request.get('/api/workspace')).json()
+  expect(workspace.drafts.map((draft: { content: string }) => draft.content).sort()).toEqual([merged, '# Imported source'].sort())
+  expect(workspace.revisions).toContainEqual(expect.objectContaining({ documentId: 'current', reason: 'pre-open', content: merged }))
 })
 
 test('edits made while the pre-open snapshot commits are preserved', async ({ page }) => {

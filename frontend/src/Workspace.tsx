@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import App from './App'
 import { useI18n } from './i18n'
+import { watchForAppUpdates } from './appUpdates'
 import { SAMPLE_MARKDOWN } from './sample'
-import { chooseWorkspaceDocument, CURRENT_DRAFT_ID, loadPreference, savePreference } from './storage'
+import { chooseWorkspaceDocument, CURRENT_DRAFT_ID, loadPreference, resumePendingDrafts, savePreference } from './storage'
+import { documentIdFromUrl, documentUrl } from './documentSearch'
 import type { LinkedFile } from './localFiles'
 
 export default function Workspace() {
@@ -16,7 +18,11 @@ export default function Workspace() {
   useEffect(() => {
     const onUpdate = () => setUpdateAvailable(true)
     window.addEventListener('markword:update-available', onUpdate)
-    return () => window.removeEventListener('markword:update-available', onUpdate)
+    const stop = import.meta.env.PROD ? watchForAppUpdates() : () => {}
+    return () => {
+      stop()
+      window.removeEventListener('markword:update-available', onUpdate)
+    }
   }, [])
   useEffect(() => {
     if (selection) return
@@ -29,14 +35,20 @@ export default function Workspace() {
   useEffect(() => {
     let cancelled = false
     let preferred = CURRENT_DRAFT_ID
-    try { preferred = loadPreference('active-document', CURRENT_DRAFT_ID) } catch { /* Draft recovery does not depend on preferences. */ }
+    try { preferred = documentIdFromUrl() || loadPreference('active-document', CURRENT_DRAFT_ID) } catch { /* Draft recovery does not depend on preferences. */ }
+    const open = (id: string) => {
+      if (cancelled) return
+      setSelection(id)
+      void resumePendingDrafts(id).catch(() => undefined)
+    }
     void chooseWorkspaceDocument(preferred, initialSample.current)
-      .then((id) => { if (!cancelled) setSelection(id) })
-      .catch(() => { if (!cancelled) setSelection(CURRENT_DRAFT_ID) })
+      .then(open)
+      .catch(() => open(preferred))
     return () => { cancelled = true }
   }, [])
   const selectDocument = useCallback((id: string) => {
     try { savePreference('active-document', id) } catch { /* The document can still be opened. */ }
+    if (documentIdFromUrl() !== id) window.history.pushState(null, '', documentUrl(id))
     setSelection(id)
   }, [])
   const getLinkedFile = useCallback((id: string) => linkedFiles.current.get(id) ?? null, [])

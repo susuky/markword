@@ -3,7 +3,7 @@ import { html } from '@codemirror/lang-html'
 import { indentWithTab, insertNewline, insertNewlineKeepIndent, isolateHistory, undo, redo } from '@codemirror/commands'
 import { foldAll, foldEffect, foldedRanges, indentUnit, syntaxTree, unfoldAll } from '@codemirror/language'
 import { openSearchPanel } from '@codemirror/search'
-import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState, Prec, Transaction, type ChangeSet } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
@@ -15,14 +15,7 @@ import type { DocumentMode } from '../types'
 import { tableAtPosition, tableMarkdown, type TableEdit } from '../tableEditing'
 import type { TableLayout } from '../tableLayout'
 import { TableEditor } from './TableEditor'
-
-function documentChange(previous: string, value: string) {
-  // Keep unchanged positions mapped to themselves, including folds and scroll anchors.
-  let from = 0, to = previous.length, end = value.length
-  while (from < to && from < end && previous[from] === value[from]) from++
-  while (to > from && end > from && previous[to - 1] === value[end - 1]) { to--; end-- }
-  return { from, to, insert: value.slice(from, end) }
-}
+import { textChanges } from '../textChanges'
 
 function modeExtensions(mode: DocumentMode) {
   if (mode === 'html') return [html(), Prec.high(keymap.of([indentWithTab]))]
@@ -91,6 +84,7 @@ function modeExtensions(mode: DocumentMode) {
 
 export interface EditorHandle {
   replaceFromPreview: (value: string, target: Element | null) => void
+  replaceFromRemote: (value: string, changes: ChangeSet) => void
   undo: () => void
   redo: () => void
   scrollToLine: (line: number) => void
@@ -109,7 +103,7 @@ interface EditorPaneProps {
   documentId: string
   mode: DocumentMode
   value: string
-  onChange: (value: string) => void
+  onChange: (value: string, remote?: boolean, changes?: ChangeSet, previous?: string) => void
   onScrollLine: (line: number, atEnd: boolean) => void
   typewriter?: boolean
   onSlashCommand?: () => void
@@ -170,13 +164,25 @@ export const EditorPane = forwardRef<EditorHandle, EditorPaneProps>(function Edi
     replaceFromPreview(value, target) {
       const view = viewRef.current
       if (!view) return
+      value = view.state.toText(value).toString()
       const previous = view.state.doc.toString()
       if (value === previous) return
       const isolation = target === null ? 'full' : visualEditTargetRef.current !== target ? 'before' : null
       visualEditTargetRef.current = target
       view.dispatch({
-        changes: documentChange(previous, value),
+        changes: textChanges(previous, value),
         annotations: [Transaction.userEvent.of('input.preview'), ...(isolation ? [isolateHistory.of(isolation)] : [])],
+      })
+    },
+    replaceFromRemote(value, changes) {
+      const view = viewRef.current
+      if (!view) return
+      const next = view.state.toText(value).toString()
+      const previous = view.state.doc.toString()
+      if (previous === next) return
+      view.dispatch({
+        changes: changes.length === previous.length && next === value ? changes : textChanges(previous, next),
+        annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
       })
     },
     undo() { if (viewRef.current) undo(viewRef.current) },
@@ -281,7 +287,7 @@ export const EditorPane = forwardRef<EditorHandle, EditorPaneProps>(function Edi
             if (update.transactions.some((transaction) => !transaction.isUserEvent('input.preview'))) visualEditTargetRef.current = null
             const nextValue = update.state.doc.toString()
             externalValueRef.current = nextValue
-            onChangeRef.current(nextValue)
+            onChangeRef.current(nextValue, update.transactions.every((transaction) => transaction.annotation(Transaction.remote)), update.changes, update.startState.doc.toString())
           }
           if (typewriterRef.current && update.view.hasFocus
             && update.state.selection.main.empty
@@ -328,6 +334,7 @@ export const EditorPane = forwardRef<EditorHandle, EditorPaneProps>(function Edi
     })
     const view = new EditorView({ state, parent: hostRef.current })
     viewRef.current = view
+    externalValueRef.current = view.state.doc.toString()
     const folding = loadEditorFolding(documentId, state)
     if (folding.length) view.dispatch({ effects: folding.map((range) => foldEffect.of(range)) })
     return () => {
@@ -346,9 +353,11 @@ export const EditorPane = forwardRef<EditorHandle, EditorPaneProps>(function Edi
 
   useEffect(() => {
     const view = viewRef.current
-    if (!view || value === externalValueRef.current) return
-    externalValueRef.current = value
-    view.dispatch({ changes: documentChange(view.state.doc.toString(), value) })
+    if (!view) return
+    const next = view.state.toText(value).toString()
+    if (next === externalValueRef.current) return
+    externalValueRef.current = next
+    view.dispatch({ changes: textChanges(view.state.doc.toString(), next) })
   }, [value])
 
   return <>

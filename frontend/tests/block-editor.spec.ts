@@ -86,7 +86,7 @@ test.describe('touch input', () => {
   test('touch keeps handles discoverable and can edit inline code and select multiple rows', async ({ page }) => {
     await page.goto('/')
     await page.locator('.cm-content').fill('# 手機操作\n\n- 區分 `on_tick`\n- 第二個區塊\n')
-    await page.getByRole('tab', { name: 'Preview', exact: true }).click()
+    await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
     const first = body(page).locator('li').first()
     const grip = await handle(page, first)
     await expect(grip).toHaveCSS('opacity', '1')
@@ -398,7 +398,7 @@ test('mobile can multi-select and nest using touch-size controls without overflo
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await page.locator('.cm-content').fill('父區塊\n\n第一個子區塊\n\n第二個子區塊\n')
-  await page.getByRole('tab', { name: 'Preview', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   await select(page, body(page).locator(':scope > p').nth(1))
   await controls(page).getByRole('button', { name: 'Select more blocks', exact: true }).click()
   await select(page, body(page).locator(':scope > p').nth(2))
@@ -531,7 +531,7 @@ test('mobile list handles leave room for markers and never expose folded childre
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await page.locator('.cm-content').fill('- Parent\n  - First child\n  - Second child\n- Last\n\n<details>\n<summary>Folded folder</summary>\n\nHidden paragraph.\n\n</details>\n')
-  await page.getByRole('tab', { name: 'Preview', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   await expect(page.locator('[data-block-handle]')).toHaveCount(5)
   const items = body(page).locator('li')
   const boxes = []

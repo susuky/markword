@@ -1,11 +1,19 @@
 import { expect, test } from './shared-workspace-fixture'
-import { type Download } from '@playwright/test'
+import { type Download, type Page } from '@playwright/test'
 import { strToU8, Zip, ZipDeflate, ZipPassThrough, zipSync } from 'fflate'
 
 async function downloadText(download: Download) {
   const chunks: Buffer[] = []
   for await (const chunk of (await download.createReadStream())!) chunks.push(Buffer.from(chunk))
   return Buffer.concat(chunks).toString()
+}
+
+const source = (page: Page) => page.locator('.editor-host .cm-line').allTextContents().then((lines) => lines.join('\n'))
+
+async function insert(page: Page, text: string, position: 'start' | 'end' = 'end') {
+  await page.locator('.cm-content').focus()
+  await page.keyboard.press(position === 'start' ? 'Control+Home' : 'Control+End')
+  await page.keyboard.insertText(text)
 }
 
 test('footnote examples remain literal in fenced and indented code', async ({ page }) => {
@@ -105,33 +113,44 @@ test('project asset collisions preserve the previous revision image', async ({ p
   await expect.poll(() => image.evaluate(async (node: HTMLImageElement) => fetch(node.src).then((response) => response.text()))).toContain('red')
 })
 
-test('stale tabs cannot overwrite a newer saved draft', async ({ page, context }, testInfo) => {
+test('a delayed tab merges its local edits with newer saved text and keeps both after reload', async ({ page, context, request }, testInfo) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('/')
-  await page.locator('.cm-content').fill('# Shared draft')
+  const original = '# Shared draft'
+  await page.locator('.cm-content').fill(original)
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
   const stale = await context.newPage()
   stale.on('pageerror', (error) => errors.push(error.message))
   await stale.goto('/')
-  await expect(stale.locator('.cm-content')).toHaveText('# Shared draft')
+  await expect.poll(() => source(stale)).toBe(original)
   await expect(stale.locator('.save-status')).toHaveText('Saved locally')
-  await page.locator('.cm-content').fill('# Newer saved draft')
+  await stale.route('**/api/workspace/drafts/current/sync', (route) => route.abort('internetdisconnected'))
+  const prefix = 'Newer introduction.\n\n'
+  const suffix = '\n\nKeep the delayed tab’s addition.'
+  await insert(page, prefix, 'start')
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
-  await stale.locator('.cm-content').fill('# Keep this separate copy')
-  await expect(stale.locator('.save-status')).toContainText('Changed elsewhere')
+  await insert(stale, suffix)
+  await stale.unroute('**/api/workspace/drafts/current/sync')
+  await stale.keyboard.press('Control+s')
+  const merged = prefix + original + suffix
+  await expect.poll(() => source(stale)).toBe(merged)
+  await expect.poll(() => source(page)).toBe(merged)
+  await expect(stale.locator('.save-status')).toHaveText('Saved locally')
   await stale.reload()
-  await expect(stale.locator('.cm-content')).toHaveText('# Newer saved draft')
-  expect(errors).toEqual([])
-  // Verify the conflict message is readable on a phone too.
-  await page.locator('.cm-content').fill('# Latest version')
-  await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  await expect.poll(() => source(stale)).toBe(merged)
   await stale.setViewportSize({ width: 390, height: 844 })
   await stale.getByRole('button', { name: 'Switch to Traditional Chinese', exact: true }).click()
-  await stale.locator('.cm-content').fill('# 另一個分頁的內容')
-  await expect(stale.locator('.save-status')).toContainText('其他分頁已更新')
+  await insert(stale, '\n\n手機上的補充。')
+  const latest = merged + '\n\n手機上的補充。'
+  await expect(stale.locator('.save-status')).toHaveText('已儲存在本機')
+  await expect.poll(() => source(page)).toBe(latest)
+  expect((await (await request.get('/api/workspace/drafts/current')).json()).content).toBe(latest)
+  await page.reload()
+  await expect.poll(() => source(page)).toBe(latest)
   expect(await stale.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await stale.screenshot({ path: testInfo.outputPath('draft-conflict-mobile.png') })
+  expect(errors).toEqual([])
+  await stale.screenshot({ path: testInfo.outputPath('shared-draft-mobile.png') })
 })
 
 test('asset renaming updates URL syntax while keeping code examples literal', async ({ page }) => {

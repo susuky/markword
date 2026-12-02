@@ -7,10 +7,12 @@ import binascii
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
+from difflib import SequenceMatcher
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -18,6 +20,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
+from pycrdt import Doc, Map, Text
 
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
@@ -32,6 +35,11 @@ class SaveDraft(BaseModel):
     content: str
     metadata: Metadata = Field(default_factory=dict)
     expectedVersion: int | None = Field(ge=0)
+
+
+class SyncDraft(BaseModel):
+    update: str | None = None
+    stateVector: str | None = None
 
 
 class ImportedDraft(BaseModel):
@@ -117,6 +125,9 @@ def initialize_database(path: Path) -> None:
             CREATE TABLE IF NOT EXISTS imported_drafts (
                 fingerprint TEXT PRIMARY KEY, document_id TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS collaboration (
+                document_id TEXT PRIMARY KEY, state BLOB NOT NULL
+            );
             """)
         finally:
             connection.close()
@@ -188,6 +199,84 @@ def put_draft(connection: sqlite3.Connection, draft: dict) -> None:
     )
 
 
+def collaboration_document(connection: sqlite3.Connection, draft: dict) -> Doc:
+    document = Doc({"content": Text(), "metadata": Map()})
+    row = connection.execute(
+        "SELECT state FROM collaboration WHERE document_id = ?", (draft["id"],),
+    ).fetchone()
+    if row is None:
+        # Only the server seeds existing text, inside the SQLite write transaction.
+        # Independently seeding each browser would duplicate the original text.
+        with document.transaction():
+            document["content"].insert(0, draft["content"])
+            metadata = dict(draft["metadata"])
+            if not metadata.get("mode") and (draft["id"] == "html" or isinstance(metadata.get("filename"), str)):
+                filename = metadata["filename"] if isinstance(metadata.get("filename"), str) else "page.html"
+                metadata.update(mode="html", name=metadata.get("name") or re.sub(r"\.html?$", "", filename, flags=re.IGNORECASE))
+            document["metadata"].update(metadata)
+    else:
+        document.apply_update(row["state"])
+    return document
+
+
+def put_collaboration(connection: sqlite3.Connection, document_id: str, document: Doc) -> None:
+    connection.execute(
+        """INSERT INTO collaboration (document_id, state) VALUES (?, ?)
+           ON CONFLICT(document_id) DO UPDATE SET state=excluded.state
+           WHERE state != excluded.state""",
+        (document_id, document.get_update()),
+    )
+
+
+def update_collaboration(connection: sqlite3.Connection, draft: dict) -> None:
+    if connection.execute(
+        "SELECT 1 FROM collaboration WHERE document_id = ?", (draft["id"],),
+    ).fetchone() is None:
+        return
+    document = collaboration_document(connection, draft)
+    text = document["content"]
+    previous = str(text)
+    metadata = document["metadata"]
+    with document.transaction():
+        if previous != draft["content"]:
+            # pycrdt indexes UTF-8 bytes; Python's diff indexes Unicode characters.
+            # Work backwards so every offset still refers to the original text.
+            offsets = [0]
+            for character in previous:
+                offsets.append(offsets[-1] + len(character.encode("utf-8")))
+            content = draft["content"]
+            common_start, previous_end, next_end = 0, len(previous), len(content)
+            while common_start < min(previous_end, next_end) and previous[common_start] == content[common_start]:
+                common_start += 1
+            while (previous_end > common_start and next_end > common_start
+                   and previous[previous_end - 1] == content[next_end - 1]):
+                previous_end -= 1
+                next_end -= 1
+            changes = SequenceMatcher(None, previous[common_start:previous_end],
+                                      content[common_start:next_end], autojunk=False).get_opcodes()
+            for operation, start, end, new_start, new_end in reversed(changes):
+                if operation != "equal":
+                    text[offsets[common_start + start]:offsets[common_start + end]] = (
+                        content[common_start + new_start:common_start + new_end]
+                    )
+        for key in list(metadata):
+            if key not in draft["metadata"]:
+                del metadata[key]
+        for key, value in draft["metadata"].items():
+            if key not in metadata or metadata[key] != value:
+                metadata[key] = value
+    put_collaboration(connection, draft["id"], document)
+
+
+def decode_collaboration(value: str | None, name: str) -> bytes | None:
+    if value is None:
+        return None
+    try:
+        return base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(422, f"Invalid collaboration {name}.") from exc
+
+
 def require_version(draft: dict | None, expected_version: int | None) -> None:
     if (draft["version"] if draft else None) != expected_version:
         raise HTTPException(409, "Document changed. Save a copy or reload the current version.")
@@ -208,6 +297,7 @@ def save_draft(connection: sqlite3.Connection, document_id: str, payload: SaveDr
         "updatedAt": timestamp, "trashedAt": None,
     }
     put_draft(connection, draft)
+    update_collaboration(connection, draft)
     return draft
 
 
@@ -288,6 +378,44 @@ def list_drafts() -> list[dict]:
 def update_draft(document_id: str, payload: SaveDraft) -> dict:
     with database(write=True) as connection:
         return save_draft(connection, document_id, payload)
+
+
+@router.post("/drafts/{document_id}/sync")
+def sync_draft(document_id: str, payload: SyncDraft) -> dict:
+    update = decode_collaboration(payload.update, "update")
+    state_vector = decode_collaboration(payload.stateVector, "state vector")
+    with database(write=True) as connection:
+        draft = find_draft(connection, document_id)
+        if draft is None:
+            raise HTTPException(404, "Document not found.")
+        if draft["trashedAt"] is not None:
+            raise HTTPException(409, "Document is in the trash.")
+        document = collaboration_document(connection, draft)
+        try:
+            if update is not None:
+                document.apply_update(update)
+            if set(document.keys()) != {"content", "metadata"}:
+                raise ValueError("Unknown document fields")
+            if any(not isinstance(part, str) for part, _ in document["content"].diff()):
+                raise ValueError("The document must contain plain text")
+            merged = SaveDraft.model_validate({
+                "content": str(document["content"]), "metadata": document["metadata"].to_py(),
+                "expectedVersion": draft["version"],
+            }, strict=True)
+            encoded(merged.metadata)
+            response_update = document.get_update(state_vector)
+        except (ValueError, TypeError, RuntimeError, OverflowError) as exc:
+            raise HTTPException(422, "Invalid collaboration update or state vector.") from exc
+        if draft["content"] != merged.content or draft["metadata"] != merged.metadata:
+            draft.update(content=merged.content, metadata=merged.metadata,
+                         version=draft["version"] + 1, updatedAt=now())
+            put_draft(connection, draft)
+        put_collaboration(connection, document_id, document)
+        return {
+            "draft": draft,
+            "update": base64.b64encode(response_update).decode("ascii"),
+            "stateVector": base64.b64encode(document.get_state()).decode("ascii"),
+        }
 
 
 @router.post("/drafts/{document_id}/trash")

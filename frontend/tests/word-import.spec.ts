@@ -156,7 +156,7 @@ test('Word import summary works on mobile in Traditional Chinese', async ({ page
   await expect(summary).toContainText('Unmapped Style')
   await expect(page.locator('.toast')).toHaveCount(0)
   await expect(page.locator('.cm-content')).toHaveText('待檢查的 Word 內容')
-  await page.getByRole('tab', { name: '預覽', exact: true }).click()
+  await page.getByRole('tab', { name: '書寫', exact: true }).click()
   await expect(page.locator('.markdown-body')).toHaveText('待檢查的 Word 內容')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

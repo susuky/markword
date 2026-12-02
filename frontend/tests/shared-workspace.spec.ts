@@ -152,7 +152,7 @@ test('an already open sidebar polls captures created and renamed in an independe
 test('an API save failure keeps unsaved text and Ctrl+S retries into the shared database', async ({ page, request, browser }) => {
   await seedServer(request)
   await startAt(page)
-  await page.route('**/api/workspace/drafts/current', async (route) => {
+  await page.route('**/api/workspace/drafts/current/sync', async (route) => {
     if (route.request().method() === 'POST') {
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'Storage temporarily unavailable' }) })
     } else await route.continue()
@@ -164,9 +164,9 @@ test('an API save failure keeps unsaved text and Ctrl+S retries into the shared 
   await expect.poll(() => source(page)).toBe(latest)
   expect((await (await request.get('/api/workspace/drafts/current')).json()).content).toBe(serverContent)
 
-  await page.unroute('**/api/workspace/drafts/current')
+  await page.unroute('**/api/workspace/drafts/current/sync')
   await Promise.all([
-    page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/api/workspace/drafts/current') && response.ok()),
+    page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/api/workspace/drafts/current/sync') && response.ok()),
     page.keyboard.press('Control+s'),
   ])
   await expect(page.locator('.save-status')).toHaveText('Saved locally')

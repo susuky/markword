@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { test as base, expect } from '@playwright/test'
 
 export { expect }
-export const test = base.extend<{ resetWorkspace: void }>({
+export const freshTest = base.extend<{ resetWorkspace: void }>({
   // Playwright requires destructuring even when an automatic fixture has no dependencies.
   // eslint-disable-next-line no-empty-pattern
   resetWorkspace: [async ({}, use) => {
@@ -17,6 +17,19 @@ export const test = base.extend<{ resetWorkspace: void }>({
       'connection.commit()',
       'connection.close()',
     ].join('\n'), database])
+    await use()
+  }, { auto: true }],
+})
+
+// Existing source-editing regressions opt into their original split workspace.
+// First-use and novice journeys use freshTest, with no view preferences.
+export const test = freshTest.extend<{ sourceWorkspace: void }>({
+  sourceWorkspace: [async ({ page }, use) => {
+    await page.addInitScript(() => {
+      if (window === window.top && localStorage.getItem('markword.preference.live-editing') === null) {
+        localStorage.setItem('markword.preference.live-editing', 'false')
+      }
+    })
     await use()
   }, { auto: true }],
 })

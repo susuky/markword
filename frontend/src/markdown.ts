@@ -247,6 +247,37 @@ md.core.ruler.after('inline', 'markword_table_breaks', (state) => {
   }
 })
 
+// Keep portable bookmark anchors without enabling arbitrary HTML in Markdown.
+const emptyAnchor = /^<a\s+(?:id|name)\s*=\s*(?:"([^"]+)"|'([^']+)')\s*>\s*<\/a\s*>/i
+
+md.block.ruler.before('paragraph', 'markword_anchor', (state, startLine, _endLine, silent) => {
+  if (state.sCount[startLine] - state.blkIndent >= 4) return false
+  const line = state.src.slice(state.bMarks[startLine] + state.tShift[startLine], state.eMarks[startLine]).trim()
+  const match = line.match(emptyAnchor)
+  if (!match || match[0].length !== line.length) return false
+  if (silent) return true
+  const token = state.push('markword_anchor', 'a', 0)
+  token.block = true
+  token.map = [startLine, startLine + 1]
+  token.content = md.utils.unescapeAll(match[1] ?? match[2])
+  state.line = startLine + 1
+  return true
+}, { alt: ['paragraph', 'reference', 'blockquote', 'list'] })
+
+md.inline.ruler.before('html_inline', 'markword_anchor', (state, silent) => {
+  if (state.src[state.pos] !== '<') return false
+  const match = state.src.slice(state.pos).match(emptyAnchor)
+  if (!match) return false
+  if (!silent) state.push('markword_anchor', 'a', 0).content = md.utils.unescapeAll(match[1] ?? match[2])
+  state.pos += match[0].length
+  return true
+})
+
+md.renderer.rules.markword_anchor = (tokens, index) => {
+  const token = tokens[index]
+  return token.hidden ? '' : '<a id="' + md.utils.escapeHtml(token.content) + '"></a>' + (token.block ? '\n' : '')
+}
+
 function slugifyHeading(value: string) {
   return value
     .trim()
@@ -257,15 +288,28 @@ function slugifyHeading(value: string) {
 }
 
 md.core.ruler.push('markword_heading_anchors', (state) => {
-  const slugs = new Map<string, number>()
+  const used = new Set<string>()
+  const collect = (tokens: Token[]) => tokens.forEach(token => {
+    if (token.type === 'markword_anchor') used.add(token.content)
+    if (token.children) collect(token.children)
+  })
+  collect(state.tokens)
   for (let index = 0; index < state.tokens.length - 1; index += 1) {
     const opening = state.tokens[index]
     const inline = state.tokens[index + 1]
     if (opening.type !== 'heading_open' || inline.type !== 'inline') continue
-    const base = slugifyHeading(inline.content)
-    const occurrence = slugs.get(base) ?? 0
-    slugs.set(base, occurrence + 1)
-    opening.attrSet('id', occurrence ? `${base}-${occurrence + 1}` : base)
+    const previous = state.tokens[index - 1]
+    const bookmark = previous?.type === 'markword_anchor' ? previous : inline.children?.[0]?.type === 'markword_anchor' ? inline.children[0] : null
+    if (bookmark) {
+      opening.attrSet('id', bookmark.content)
+      bookmark.hidden = true
+    } else {
+      const base = slugifyHeading(inline.content)
+      let slug = base
+      for (let occurrence = 2; used.has(slug); occurrence++) slug = base + '-' + occurrence
+      used.add(slug)
+      opening.attrSet('id', slug)
+    }
     opening.attrJoin('class', 'heading-anchor')
   }
 })

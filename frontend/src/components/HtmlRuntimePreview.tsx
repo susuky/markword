@@ -1,19 +1,47 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
-import { createHtmlRuntimeDocument, subscribeHtmlRuntime, type HtmlRenderSnapshot } from '../htmlRuntime'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { inlineHtmlAssets, referencedHtmlAssetPaths } from '../htmlAssets'
+import { listAssets } from '../storage'
+import { captureHtmlRuntime, createHtmlRuntimeDocument, subscribeHtmlRuntime, type HtmlRenderSnapshot } from '../htmlRuntime'
 
-export function HtmlRuntimePreview({ value, title, onSnapshot, onError }: {
+export type HtmlRuntimePreviewHandle = { capture: () => Promise<HtmlRenderSnapshot> }
+
+export function HtmlRuntimePreview({ value, title, onSnapshot, onError, ref }: {
+  ref?: Ref<HtmlRuntimePreviewHandle>
   value: string
   title: string
-  onSnapshot: (snapshot: HtmlRenderSnapshot) => void
+  onSnapshot: (snapshot: HtmlRenderSnapshot) => string
   onError: (message: string) => void
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const callbacks = useRef({ onSnapshot, onError })
   callbacks.current = { onSnapshot, onError }
-  const srcDoc = useMemo(() => createHtmlRuntimeDocument(value), [value])
+  const [srcDoc, setSrcDoc] = useState('')
+  const appliedSource = useRef(value)
+  const latestValue = useRef(value)
+  latestValue.current = value
+  const loading = useRef(true)
+  useImperativeHandle(ref, () => ({
+    capture: () => frameRef.current && !loading.current && latestValue.current === appliedSource.current ? captureHtmlRuntime(frameRef.current) : Promise.reject(new Error('The HTML page is still loading.')),
+  }), [])
+  useEffect(() => {
+    if (srcDoc && value === appliedSource.current) return
+    loading.current = true
+    appliedSource.current = value
+    let active = true
+    const resolve = referencedHtmlAssetPaths(value).size ? listAssets().then(assets => inlineHtmlAssets(value, assets, '', { forPreview: true })) : Promise.resolve(value)
+    void resolve.then(source => {
+      if (active) setSrcDoc(createHtmlRuntimeDocument(source))
+    }).catch(error => { if (active) callbacks.current.onError(error instanceof Error ? error.message : 'Could not resolve page resources.') })
+    return () => { active = false }
+  // srcDoc is deliberately not a trigger: accepting state must keep the live iframe.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value])
   useLayoutEffect(() => {
-    if (!frameRef.current) return
-    return subscribeHtmlRuntime(frameRef.current, snapshot => callbacks.current.onSnapshot(snapshot), message => callbacks.current.onError(message))
+    if (!frameRef.current || !srcDoc) return
+    loading.current = false
+    return subscribeHtmlRuntime(frameRef.current, snapshot => {
+      if (!loading.current && latestValue.current === appliedSource.current) appliedSource.current = callbacks.current.onSnapshot(snapshot)
+    }, message => callbacks.current.onError(message))
   }, [srcDoc])
   return <iframe ref={frameRef} title={title} className="html-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc} />
 }

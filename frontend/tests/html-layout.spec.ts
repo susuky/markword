@@ -23,7 +23,7 @@ async function openHtml(page: Page, content = html, name = 'Layout report.html')
 }
 
 async function selectBlock(page: Page, selector: string) {
-  await preview(page).locator(selector).click({ position: { x: 3, y: 3 } })
+  await preview(page).locator(selector).click({ position: { x: 12, y: 5 } })
   await expect(settings(page)).toBeVisible()
 }
 
@@ -175,7 +175,7 @@ test('preview preserves title IDs, their CSS and anchors while blocking scripts 
   expect((await downloaded(page)).content).toBe(source)
 })
 
-test('outline dragging reorders siblings and refuses a move into a different parent', async ({ page }) => {
+test('outline dragging reorders siblings, moves across parents, and undo restores the source', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 })
   await page.goto('/')
   await openHtml(page)
@@ -196,6 +196,9 @@ test('outline dragging reorders siblings and refuses a move into a different par
   const figure = await rowFor('#feature')
   const otherSection = await rowFor('#details')
   await figure.dragTo(otherSection, { targetPosition: { x: 20, y: 2 } })
+  await expect(preview(page).locator('main > #feature')).toHaveCount(1)
+  await expect(preview(page).locator('#intro > #feature')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
   expect((await downloaded(page)).content).toBe(before)
   await expect(preview(page).locator('#intro > #feature')).toHaveCount(1)
   await assertOriginalContent(page)
@@ -208,7 +211,7 @@ test('layout controls remain usable on a narrow screen and picture columns stack
   await selectBlock(page, '#feature')
   await settings(page).getByLabel('Layout', { exact: true }).selectOption('image-left')
   await page.setViewportSize({ width: 375, height: 812 })
-  await page.getByRole('tab', { name: 'Preview', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   await selectBlock(page, '#feature')
   await settings(page).getByLabel('Spacing (px)', { exact: true }).fill('20')
   await settings(page).getByLabel('Spacing (px)', { exact: true }).blur()
@@ -223,7 +226,7 @@ test('layout controls remain usable on a narrow screen and picture columns stack
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
   await expect(page.locator('.toast')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('html-layout-mobile.png') })
-  await page.getByRole('tab', { name: 'Editor', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Source|Editor)$/, exact: true }).click()
   await expect(page.locator('.cm-content')).toBeVisible()
   await expect(page.locator('.cm-content')).toContainText('important detail')
 })

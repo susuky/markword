@@ -7,6 +7,7 @@ export interface ImportWarning {
 export interface ImportSummary {
   fileName: string
   restoredSource: boolean
+  preservedHtml?: boolean
   warnings: ImportWarning[]
 }
 

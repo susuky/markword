@@ -1,6 +1,8 @@
 import { translate } from './i18n'
 import { IS_STATIC_DEPLOYMENT } from './deployment'
-import { documentHeadingTitle } from './documentMode'
+import { documentHeadingTitle, normalizeDocumentMode } from './documentMode'
+import { SharedDraftSession, type SyncResponse } from './collaboration'
+import type { ChangeSet } from '@codemirror/state'
 
 export const usesSharedWorkspace = !IS_STATIC_DEPLOYMENT
 
@@ -58,6 +60,7 @@ export interface PersistenceSessionOptions {
   snapshotIntervalMs?: number
   onStatusChange?: (status: PersistenceStatus, error?: Error) => void
   onRevisionCreated?: (revision: Revision) => void
+  onRemoteChange?: (draft: StoredDraft, changes: ChangeSet) => void
 }
 
 export interface RestoredRevision {
@@ -183,7 +186,7 @@ export function subscribeToDocuments(listener: () => void) {
 export function documentName(draft: Pick<StoredDraft, 'content' | 'metadata'>) {
   const name = typeof draft.metadata.name === 'string' && draft.metadata.name.trim()
     ? draft.metadata.name.trim()
-    : documentHeadingTitle(draft.content) || translate('Untitled document')
+    : documentHeadingTitle(draft.content, normalizeDocumentMode(draft.metadata.mode)) || translate('Untitled document')
   return name.slice(0, 120)
 }
 
@@ -402,12 +405,32 @@ export async function chooseWorkspaceDocument(preferred: string, fallbackContent
   return (await loadCurrentDraft(usesSharedWorkspace ? '' : fallbackContent, { mode: 'markdown', theme: 'Light' })).id
 }
 
+export async function resumePendingDrafts(activeId: string): Promise<void> {
+  if (!usesSharedWorkspace) return
+  const prefix = 'markword.pending.'
+  const ids = new Set(Object.keys(localStorage).filter((key) => key.startsWith(prefix))
+    .map((key) => decodeURIComponent(key.slice(prefix.length, key.lastIndexOf('.')))))
+  await Promise.all([...ids].filter((id) => id !== activeId).map(async (documentId) => {
+    const session = new DraftPersistenceSession({ documentId })
+    try {
+      await session.initialize()
+      session.stop()
+    } catch { /* Keep the pending journal if this document cannot be loaded. */ }
+  }))
+}
+
 export async function renameWorkspaceDocument(id: string, name: string, expectedVersion: number): Promise<StoredDraft> {
   const draft = await getCurrentDraft(id)
   if (!draft || draft.trashedAt) throw new Error(translate('Document not found'))
   const nextName = name.trim().slice(0, 120)
   if (!nextName) throw new Error(translate('Enter a document name'))
   return saveCurrentDraft(draft.content, { ...draft.metadata, name: nextName }, expectedVersion, id)
+}
+
+export async function updateWorkspaceDocumentMetadata(id: string, metadata: DraftMetadata, expectedVersion: number): Promise<StoredDraft> {
+  const draft = await getCurrentDraft(id)
+  if (!draft || draft.trashedAt) throw new Error(translate('Document not found'))
+  return saveCurrentDraft(draft.content, { ...draft.metadata, ...metadata }, expectedVersion, id)
 }
 
 export async function setDocumentTrashed(id: string, trashed: boolean, expectedVersion: number): Promise<void> {
@@ -632,26 +655,58 @@ export class DraftPersistenceSession {
   private savePromise: Promise<StoredDraft> | null = null
   private started = false
   private version = 0
+  private collaboration: SharedDraftSession | null = null
+  private syncTimer: number | null = null
+  private initializePromise: Promise<StoredDraft> | null = null
 
   constructor(private readonly options: PersistenceSessionOptions = {}) {}
 
   get documentId() { return this.options.documentId ?? CURRENT_DRAFT_ID }
 
+  get currentMetadata(): DraftMetadata { return cloneMetadata(this.metadata) }
+
   async initialize(fallbackContent = '', fallbackMetadata: DraftMetadata = {}): Promise<StoredDraft> {
+    this.initializePromise ??= this.load(fallbackContent, fallbackMetadata)
+    return this.initializePromise
+  }
+
+  private async load(fallbackContent: string, fallbackMetadata: DraftMetadata): Promise<StoredDraft> {
+    if (usesSharedWorkspace) {
+      this.collaboration = new SharedDraftSession(this.documentId,
+        (message) => sharedJSON<SyncResponse>(`/drafts/${encodeURIComponent(this.documentId)}/sync`, {
+          method: 'POST', body: JSON.stringify(message),
+        }),
+        (draft, changes) => {
+          this.accept(draft)
+          if (this.started) this.options.onRemoteChange?.(draft, changes)
+        },
+      )
+    }
     const [draft, revisions] = await Promise.all([
-      loadCurrentDraft(fallbackContent, fallbackMetadata, this.documentId),
-      listRevisions(this.documentId),
+      this.collaboration
+        ? this.collaboration.initialize(() => loadCurrentDraft(fallbackContent, fallbackMetadata, this.documentId))
+        : loadCurrentDraft(fallbackContent, fallbackMetadata, this.documentId),
+      listRevisions(this.documentId).catch((error) => { if (usesSharedWorkspace) return []; throw error }),
     ])
+    this.accept(draft)
+    this.lastSnapshottedContent = revisions[0]?.content ?? draft.content
+    return draft
+  }
+
+  private accept(draft: StoredDraft) {
     this.content = draft.content
     this.metadata = cloneMetadata(draft.metadata)
     this.version = draft.version ?? 0
-    this.lastSnapshottedContent = revisions[0]?.content ?? draft.content
-    return draft
   }
 
   start(): void {
     if (this.started) return
     this.started = true
+    if (this.collaboration) {
+      window.addEventListener('online', this.resumeSync)
+      document.addEventListener('visibilitychange', this.resumeSync)
+      this.scheduleSync(0)
+    }
     const interval = this.options.snapshotIntervalMs ?? AUTO_SNAPSHOT_INTERVAL_MS
     this.snapshotTimer = window.setInterval(() => {
       if (this.content !== this.lastSnapshottedContent) {
@@ -663,9 +718,43 @@ export class DraftPersistenceSession {
     }, interval)
   }
 
-  update(content: string, metadata: DraftMetadata = this.metadata): void {
+  private resumeSync = () => { if (!document.hidden) this.scheduleSync(0) }
+
+  private scheduleSync(delay: number) {
+    if (this.syncTimer !== null) window.clearTimeout(this.syncTimer)
+    this.syncTimer = null
+    if (!this.started && !this.collaboration?.pending) {
+      window.removeEventListener('online', this.resumeSync)
+      document.removeEventListener('visibilitychange', this.resumeSync)
+      return
+    }
+    this.syncTimer = window.setTimeout(() => {
+      this.syncTimer = null
+      void this.flush().then(
+        () => this.scheduleSync(document.hidden ? 5000 : 750),
+        (error: unknown) => {
+          // Keep the checkpoint when another computer removes the document.
+          // An inactive document can retry on return, without a fixed retry loop.
+          if (!this.started && error instanceof WorkspaceError && [404, 409].includes(error.status)) return
+          this.scheduleSync(3000)
+        },
+      )
+    }, delay)
+  }
+
+  update(content: string, metadata: DraftMetadata = this.metadata, changes?: ChangeSet, editorSource?: string): void {
     this.content = content
     this.metadata = { ...this.metadata, ...metadata }
+    if (this.collaboration) {
+      try {
+        if (!this.collaboration.update(this.content, this.metadata, changes, editorSource)) return
+      } catch (error) {
+        this.options.onStatusChange?.('error', error instanceof Error ? error : new Error(translate('Save failed')))
+        // A storage quota failure must not prevent sending the in-memory edit.
+        this.scheduleSync(0)
+        return
+      }
+    }
     this.options.onStatusChange?.('saving')
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer)
     this.saveTimer = window.setTimeout(() => {
@@ -678,6 +767,18 @@ export class DraftPersistenceSession {
     if (this.saveTimer !== null) {
       window.clearTimeout(this.saveTimer)
       this.saveTimer = null
+    }
+    if (this.collaboration) {
+      try {
+        const draft = await this.collaboration.flush()
+        this.accept(draft)
+        if (this.started) this.options.onStatusChange?.(this.collaboration.pending ? 'saving' : 'saved')
+        return draft
+      } catch (error) {
+        const normalized = error instanceof Error ? error : new Error(translate('Save failed'))
+        if (this.started) this.options.onStatusChange?.('error', normalized)
+        throw normalized
+      }
     }
     while (this.savePromise) await this.savePromise
     const content = this.content
@@ -697,6 +798,12 @@ export class DraftPersistenceSession {
     }
   }
 
+  async prepareToLeave(): Promise<StoredDraft> {
+    // A shared edit is already recoverable locally; navigation need not wait
+    // for the network. stop() keeps retrying until these edits are acknowledged.
+    return this.collaboration ? this.collaboration.checkpoint() : this.flush()
+  }
+
   async snapshot(reason: RevisionReason = 'manual'): Promise<Revision> {
     const draft = await this.flush()
     const revision = await createSnapshot(draft.content, draft.metadata, reason, this.documentId)
@@ -714,6 +821,11 @@ export class DraftPersistenceSession {
   async restore(revisionId: string): Promise<RestoredRevision> {
     await this.flush()
     const restored = await restoreRevision(revisionId, this.content, this.metadata, this.version, this.documentId)
+    if (this.collaboration) {
+      const draft = await this.flush()
+      this.lastSnapshottedContent = draft.content
+      return { ...restored, draft }
+    }
     this.version = restored.draft.version ?? 0
     this.content = restored.draft.content
     this.metadata = cloneMetadata(restored.draft.metadata)
@@ -728,6 +840,11 @@ export class DraftPersistenceSession {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer)
     this.snapshotTimer = null
     this.saveTimer = null
-    if (hasPendingSave) void this.flush().catch(() => undefined)
+    if (this.collaboration?.pending) {
+      window.addEventListener('online', this.resumeSync)
+      document.addEventListener('visibilitychange', this.resumeSync)
+    }
+    this.scheduleSync(0)
+    if (!this.collaboration && hasPendingSave) void this.flush().catch(() => undefined)
   }
 }

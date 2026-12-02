@@ -1,8 +1,8 @@
-import { Copy, Ellipsis, FileText, RotateCcw, Search, Trash2, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Copy, Ellipsis, FileText, FolderOpen, Link2, RotateCcw, Search, Star, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useI18n } from '../i18n'
-import { IS_STATIC_DEPLOYMENT } from '../deployment'
-import { documentName, listWorkspaceDrafts, subscribeToDocuments } from '../storage'
+import { documentName, listWorkspaceDrafts, loadPreference, savePreference, subscribeToDocuments, type DraftMetadata } from '../storage'
+import { documentExcerpt, documentUrl, matchesDocument, organizationMetadata, searchableDocument, searchTerms, type SearchableDocument } from '../documentSearch'
 import { Modal } from './Modal'
 
 const mobileQuery = window.matchMedia('(max-width: 900px)')
@@ -11,7 +11,6 @@ function subscribeToMobile(listener: () => void) {
   return () => mobileQuery.removeEventListener('change', listener)
 }
 
-interface DocumentItem { id: string; name: string; version: number; updatedAt: number; trashed: boolean }
 type DocumentAction = (retry: boolean) => Promise<void>
 interface DocumentPanelProps {
   currentId: string
@@ -20,19 +19,32 @@ interface DocumentPanelProps {
   onOpen: (id: string) => Promise<void>
   onDuplicate: (id: string) => Promise<void>
   onRename: (id: string, name: string, version: number) => Promise<void>
+  onOrganize: (id: string, metadata: DraftMetadata, version: number) => Promise<void>
   onTrash: (id: string, version: number) => Promise<void>
   onRestore: (id: string, version: number) => Promise<void>
   onSaveCopy?: () => Promise<void>
 }
 
-export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, onRename, onTrash, onRestore, onSaveCopy }: DocumentPanelProps) {
+interface Filters { view: 'all' | 'favorites' | 'trash'; folder: string; tag: string }
+const defaultFilters: Filters = { view: 'all', folder: '', tag: '' }
+
+function Highlight({ text, terms }: { text: string; terms: string[] }) {
+  if (!terms.length) return <>{text}</>
+  const pattern = new RegExp('(' + terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'ig')
+  return <>{text.split(pattern).map((part, index) => terms.includes(part.toLocaleLowerCase()) ? <mark key={index}>{part}</mark> : part)}</>
+}
+
+export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, onRename, onOrganize, onTrash, onRestore, onSaveCopy }: DocumentPanelProps) {
   const { locale, t } = useI18n()
   const mobile = useSyncExternalStore(subscribeToMobile, () => mobileQuery.matches)
-  const [documents, setDocuments] = useState<DocumentItem[]>([])
+  const [documents, setDocuments] = useState<SearchableDocument[]>([])
   const [loading, setLoading] = useState(true)
-  const [query, setQuery] = useState('')
-  const [trash, setTrash] = useState(false)
+  const [query, setQuery] = useState(() => loadPreference('document-search', ''))
+  const [filters, setFilters] = useState<Filters>(() => ({ ...defaultFilters, ...loadPreference('document-filters', defaultFilters) }))
+  const trash = filters.view === 'trash'
   const [renaming, setRenaming] = useState<{ id: string; name: string; version: number } | null>(null)
+  const [organizing, setOrganizing] = useState<{ id: string; folder: string; tags: string; favorite: boolean; version: number } | null>(null)
+  const [link, setLink] = useState<{ id: string; url: string; copied: boolean } | null>(null)
   const [message, setMessage] = useState('')
   const [readError, setReadError] = useState('')
   const generation = useRef(0)
@@ -52,8 +64,7 @@ export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, o
       const drafts = await listWorkspaceDrafts()
       if (!mounted.current || current !== generation.current) return
       versions.current = new Map(drafts.map((draft) => [draft.id, draft.version ?? 0]))
-      setDocuments(drafts.map((draft) => ({ id: draft.id, name: documentName(draft), version: draft.version ?? 0,
-        updatedAt: draft.updatedAt, trashed: Boolean(draft.trashedAt) })))
+      setDocuments(drafts.map((draft) => searchableDocument(draft, documentName(draft))))
       setLoading(false)
       setReadError('')
     } catch {
@@ -69,22 +80,61 @@ export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, o
     const unsubscribe = subscribeToDocuments(() => void refresh())
     return () => { mounted.current = false; unsubscribe() }
   }, [refresh])
+  useEffect(() => { savePreference('document-filters', filters) }, [filters])
+  useEffect(() => { savePreference('document-search', query) }, [query])
   const run = async (action: DocumentAction, retry = false) => {
     setMessage('')
     retryAction.current = action
-    try { await action(retry); retryAction.current = null; setRenaming(null); await refresh() }
+    try { await action(retry); retryAction.current = null; setRenaming(null); setOrganizing(null); await refresh() }
     catch (error) { setMessage(error instanceof Error ? error.message : t('Could not update the document. Please try again.')); await refresh() }
   }
-  const visible = documents.filter((document) => document.trashed === trash && document.name.toLocaleLowerCase(locale).includes(query.trim().toLocaleLowerCase(locale)))
+  const terms = useMemo(() => searchTerms(query), [query])
+  const folders = useMemo(() => [...new Set(documents.filter((document) => document.trashed === trash).flatMap((document) => document.folder.split('/').map((_, index, parts) => parts.slice(0, index + 1).join('/'))).filter(Boolean))].sort((a, b) => a.localeCompare(b, locale)), [documents, trash, locale])
+  const tags = useMemo(() => [...new Set(documents.filter((document) => document.trashed === trash).flatMap((document) => document.tags))].sort((a, b) => a.localeCompare(b, locale)), [documents, trash, locale])
+  const visible = documents.filter((document) => document.trashed === trash
+    && (filters.view !== 'favorites' || document.favorite)
+    && (!filters.folder || (filters.folder === '__unfiled__' ? !document.folder : document.folder === filters.folder || document.folder.startsWith(filters.folder + '/')))
+    && (!filters.tag || document.tags.includes(filters.tag))
+    && matchesDocument(document, terms))
+  const filtered = Boolean(query.trim() || filters.folder || filters.tag || filters.view === 'favorites')
+  const changeView = (view: Filters['view']) => {
+    setFilters((current) => ({ ...current, view, folder: '', tag: '' }))
+    setRenaming(null); setOrganizing(null); setLink(null); clearAction()
+  }
+  const copyLink = async (document: SearchableDocument) => {
+    const url = documentUrl(document.id)
+    let copied = false
+    try { await navigator.clipboard.writeText(url); copied = true } catch { /* The selectable field also supports browser clipboard permissions. */ }
+    setLink({ id: document.id, url, copied })
+    setRenaming(null); setOrganizing(null)
+  }
+  const closeItemMenu = (event: React.MouseEvent<HTMLButtonElement>) => event.currentTarget.closest('details')?.removeAttribute('open')
 
   const panel = <aside className="document-panel" id="workspace-documents" aria-label={t('Documents')} onKeyDown={(event) => {
-    if (event.key === 'Escape') { event.stopPropagation(); if (renaming) { setRenaming(null); clearAction() } else onClose() }
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      if (renaming || organizing || link) { setRenaming(null); setOrganizing(null); setLink(null); clearAction() } else onClose()
+    }
   }}>
     <header><h2>{t('Documents')}</h2><button type="button" className="icon-button" onClick={onClose} aria-label={t('Close documents')}><X size={18} aria-hidden="true" /></button></header>
-    <label className="document-panel__search"><Search size={16} aria-hidden="true" /><input ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search by name')} aria-label={t('Search documents')} /></label>
+    <label className="document-panel__search"><Search size={16} aria-hidden="true" /><input ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search all documents')} aria-label={t('Search documents')} /></label>
     <div className="document-panel__tabs" role="group" aria-label={t('Document list')}>
-      <button type="button" aria-pressed={!trash} onClick={() => { setTrash(false); setRenaming(null); clearAction() }}>{t('Documents')}</button>
-      <button type="button" aria-pressed={trash} onClick={() => { setTrash(true); setRenaming(null); clearAction() }}><Trash2 size={14} aria-hidden="true" />{t('Trash')}</button>
+      <button type="button" aria-pressed={filters.view === 'all'} onClick={() => changeView('all')}>{t('Documents')}</button>
+      <button type="button" aria-pressed={filters.view === 'favorites'} onClick={() => changeView('favorites')}><Star size={14} aria-hidden="true" />{t('Favorites')}</button>
+      <button type="button" aria-pressed={trash} onClick={() => changeView('trash')}><Trash2 size={14} aria-hidden="true" />{t('Trash')}</button>
+    </div>
+    <div className="document-panel__filters" role="group" aria-label={t('Document filters')}>
+      <select aria-label={t('Filter by folder')} value={filters.folder} onChange={(event) => setFilters({ ...filters, folder: event.target.value })}>
+        <option value="">{t('All folders')}</option><option value="__unfiled__">{t('Unfiled')}</option>
+        {filters.folder && filters.folder !== '__unfiled__' && !folders.includes(filters.folder) ? <option value={filters.folder}>{filters.folder}</option> : null}
+        {folders.map((folder) => <option key={folder} value={folder}>{folder.replaceAll('/', ' / ')}</option>)}
+      </select>
+      <select aria-label={t('Filter by tag')} value={filters.tag} onChange={(event) => setFilters({ ...filters, tag: event.target.value })}>
+        <option value="">{t('All tags')}</option>
+        {filters.tag && !tags.includes(filters.tag) ? <option value={filters.tag}>{filters.tag}</option> : null}
+        {tags.map((tag) => <option key={tag} value={tag}>#{tag}</option>)}
+      </select>
     </div>
     {message || readError || onSaveCopy ? <p className="document-panel__message" role="alert">
       {message || readError || t('Another tab saved changes. Save a copy to keep these edits.')}
@@ -95,29 +145,49 @@ export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, o
     <ul className="document-list" aria-label={t(trash ? 'Trashed documents' : 'Saved documents')} aria-busy={loading || busy}>
       {visible.map((document) => <li key={document.id} className={currentId === document.id ? 'is-current' : ''}>
         <div className="document-list__row">
-          <button type="button" className="document-list__open" disabled={busy || trash} aria-current={currentId === document.id ? 'page' : undefined} onClick={() => void run(() => onOpen(document.id))} title={document.name}>
-            <FileText size={16} aria-hidden="true" /><span><strong>{document.name}</strong><small>{new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(document.updatedAt)}</small></span>
+          <button type="button" className="document-list__open" disabled={busy || trash} aria-current={currentId === document.id ? 'page' : undefined} onClick={() => void run(async () => { await onOpen(document.id); if (mobile) onClose() })} title={document.name}>
+            <FileText size={16} aria-hidden="true" /><span>
+              <strong>{document.favorite ? <Star size={12} className="document-list__star" aria-label={t('Favorite')} /> : null}<Highlight text={document.name} terms={terms} /></strong>
+              <small>{document.folder ? document.folder.replaceAll('/', ' / ') : new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(document.updatedAt)}</small>
+              {document.tags.length ? <small className="document-list__tags">{document.tags.map((tag) => '#' + tag).join(' ')}</small> : null}
+              {query.trim() ? <span className="document-list__excerpt"><Highlight text={documentExcerpt(document.text, terms)} terms={terms} /></span> : null}
+            </span>
           </button>
           {trash ? <button type="button" className="document-list__restore" disabled={busy} onClick={() => void run((retry) => onRestore(document.id, retry ? currentVersion(document.id) : document.version))} aria-label={t('Restore {name}', { name: document.name })} title={t('Restore')}><RotateCcw size={17} aria-hidden="true" /></button>
             : <details className="document-list__actions"><summary aria-label={t('Actions for {name}', { name: document.name })}><Ellipsis size={18} aria-hidden="true" /></summary><div>
-              <button type="button" disabled={busy} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setRenaming(document); clearAction() }}>{t('Rename')}</button>
-              <button type="button" disabled={busy} onClick={() => void run(() => onDuplicate(document.id))}><Copy size={14} aria-hidden="true" />{t('Duplicate')}</button>
-              <button type="button" disabled={busy} onClick={() => void run((retry) => onTrash(document.id, retry ? currentVersion(document.id) : document.version))}><Trash2 size={14} aria-hidden="true" />{t('Move to trash')}</button>
+              <button type="button" disabled={busy} onClick={(event) => { closeItemMenu(event); setRenaming(document); setOrganizing(null); setLink(null); clearAction() }}>{t('Rename')}</button>
+              <button type="button" disabled={busy} onClick={(event) => { closeItemMenu(event); setOrganizing({ id: document.id, folder: document.folder, tags: document.tags.join(', '), favorite: document.favorite, version: document.version }); setRenaming(null); setLink(null); clearAction() }}><FolderOpen size={14} aria-hidden="true" />{t('Organize')}</button>
+              <button type="button" disabled={busy} onClick={(event) => { closeItemMenu(event); void run((retry) => onOrganize(document.id, { favorite: !document.favorite }, retry ? currentVersion(document.id) : document.version)) }}><Star size={14} aria-hidden="true" />{t(document.favorite ? 'Remove from favorites' : 'Add to favorites')}</button>
+              <button type="button" disabled={busy} onClick={(event) => { closeItemMenu(event); void copyLink(document) }}><Link2 size={14} aria-hidden="true" />{t('Copy document link')}</button>
+              <button type="button" disabled={busy} onClick={(event) => { closeItemMenu(event); void run(() => onDuplicate(document.id)) }}><Copy size={14} aria-hidden="true" />{t('Duplicate')}</button>
+              <button type="button" disabled={busy} onClick={(event) => { closeItemMenu(event); void run((retry) => onTrash(document.id, retry ? currentVersion(document.id) : document.version)) }}><Trash2 size={14} aria-hidden="true" />{t('Move to trash')}</button>
             </div></details>}
         </div>
         {renaming?.id === document.id ? <form className="document-list__rename" onSubmit={(event) => { event.preventDefault(); void run((retry) => onRename(renaming.id, renaming.name, retry ? currentVersion(renaming.id) : renaming.version)) }}>
           <input aria-label={t('Document name')} autoFocus maxLength={120} onKeyDown={(event) => {
-            if ((event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) && (event.key === 'Enter' || event.key === 'Escape')) {
-              event.preventDefault()
-              event.stopPropagation()
-            }
+            if ((event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) && (event.key === 'Enter' || event.key === 'Escape')) { event.preventDefault(); event.stopPropagation() }
           }} value={renaming.name} onChange={(event) => { setRenaming({ ...renaming, name: event.target.value }); clearAction() }} />
           <div><button type="button" disabled={busy} onClick={() => { setRenaming(null); clearAction() }}>{t('Cancel')}</button><button type="submit" disabled={busy || !renaming.name.trim()}>{t('Save name')}</button></div>
         </form> : null}
+        {organizing?.id === document.id ? <form className="document-list__rename document-list__organize" onSubmit={(event) => {
+          event.preventDefault()
+          const metadata = organizationMetadata(organizing.folder, organizing.tags, organizing.favorite)
+          void run((retry) => onOrganize(organizing.id, metadata, retry ? currentVersion(organizing.id) : organizing.version))
+        }}>
+          <label>{t('Folder')}<input autoFocus list="document-folder-options" maxLength={120} value={organizing.folder} placeholder={t('Unfiled')} onChange={(event) => setOrganizing({ ...organizing, folder: event.target.value })} /></label>
+          <datalist id="document-folder-options">{folders.map((folder) => <option key={folder} value={folder} />)}</datalist>
+          <label>{t('Tags')}<input maxLength={600} value={organizing.tags} placeholder={t('History, exam')} onChange={(event) => setOrganizing({ ...organizing, tags: event.target.value })} /></label>
+          <label className="document-list__favorite"><input type="checkbox" checked={organizing.favorite} onChange={(event) => setOrganizing({ ...organizing, favorite: event.target.checked })} /><Star size={14} aria-hidden="true" />{t('Favorite')}</label>
+          <div><button type="button" disabled={busy} onClick={() => { setOrganizing(null); clearAction() }}>{t('Cancel')}</button><button type="submit" disabled={busy}>{t('Save')}</button></div>
+        </form> : null}
+        {link?.id === document.id ? <div className="document-list__link">
+          <label>{t('Document link')}<input readOnly value={link.url} onFocus={(event) => event.currentTarget.select()} /></label>
+          <div><span role="status">{link.copied ? t('Link copied') : t('Select and copy the link')}</span><button type="button" className="icon-button" onClick={() => setLink(null)} aria-label={t('Close document link')}><X size={16} /></button></div>
+        </div> : null}
       </li>)}
-      {!visible.length ? <li className="document-list__empty">{t(loading ? 'Opening documents…' : query.trim() ? 'No documents match this name.' : trash ? 'The trash is empty.' : 'Create a document to start writing.')}</li> : null}
+      {!visible.length ? <li className="document-list__empty">{t(loading ? 'Opening documents…' : filtered ? 'No matching documents.' : trash ? 'The trash is empty.' : 'Create a document to start writing.')}</li> : null}
     </ul>
-    <footer>{t(trash ? 'Restore a document to use it again.' : IS_STATIC_DEPLOYMENT ? 'Documents are saved in this browser. Download copies for backup.' : 'Documents are saved locally.')}</footer>
+    <footer><output aria-live="polite">{t(visible.length === 1 ? '1 document' : '{count} documents', { count: visible.length })}</output>{filtered ? <button type="button" onClick={() => { setQuery(''); setFilters({ ...defaultFilters, view: trash ? 'trash' : 'all' }) }}>{t('Clear filters')}</button> : null}</footer>
   </aside>
   return mobile ? <Modal label={t('Documents')} onClose={onClose} closeOnBackdrop={false} className="documents-overlay">{panel}</Modal> : panel
 }

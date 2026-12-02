@@ -27,6 +27,20 @@ async def test_health(client):
 
 
 @pytest.mark.anyio
+async def test_frontend_entry_and_worker_revalidate_after_deployment(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "FRONTEND_DIR", tmp_path)
+    (tmp_path / "index.html").write_text('<script type="module" src="/assets/app.js"></script>')
+    (tmp_path / "sw.js").write_text("self.addEventListener('fetch', () => {})")
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "app.js").write_text("console.log('app')")
+    for path in ["/", "/index.html", "/document/123", "/sw.js"]:
+        response = await client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-cache"
+    assert "cache-control" not in (await client.get("/assets/app.js")).headers
+
+
+@pytest.mark.anyio
 async def test_analyze_mixed_text(client):
     response = await client.post("/api/analyze", json={"text": "Hello 台灣 123\n第二行"})
     assert response.status_code == 200

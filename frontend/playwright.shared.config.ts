@@ -13,7 +13,7 @@ process.env.MARKWORD_TEST_PYTHON ??= existsSync('../.venv/bin/python') ? '../.ve
 
 export default defineConfig({
   testDir: './tests',
-  testMatch: ['quick-capture.spec.ts', 'shared-workspace.spec.ts'],
+  testMatch: ['quick-capture.spec.ts', 'shared-workspace.spec.ts', 'collaboration.spec.ts'],
   workers: 1,
   outputDir: '/tmp/markword-shared-playwright',
   use: {

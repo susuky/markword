@@ -1,7 +1,7 @@
 import {
   AlignCenter, ArrowLeftRight, BarChart3, CheckCircle2, Circle,
   Ellipsis, Eye, FileText, FolderOpen, Link2,
-  Maximize2, Paperclip, Save, Search, Unlink2, AlertCircle, Table2, PanelsTopLeft, PanelTopClose, PanelTopOpen, Undo2, Redo2, Plus,
+  Maximize2, Paperclip, Save, Search, Unlink2, AlertCircle, Table2, PanelsTopLeft, PanelTopClose, PanelTopOpen, Undo2, Redo2, Plus, LayoutTemplate,
 } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { exportDocument } from './api'
@@ -11,6 +11,7 @@ import {
   createProjectArchive,
   importLocalAssets,
   importProjectArchive,
+  readProjectArchiveEntries,
   referencedAssetPaths,
   requestPersistentStorage,
 } from './assets'
@@ -19,7 +20,8 @@ import { AssetPanel } from './components/AssetPanel'
 import { CommandPalette, type CommandAction } from './components/CommandPalette'
 import { EditorPane, type EditorHandle } from './components/EditorPane'
 import { DocumentPanel } from './components/DocumentPanel'
-import { HtmlPreview } from './components/HtmlPreview'
+import { refreshHtmlRuntimeState } from './htmlRuntimeState'
+import { HtmlPreview, type HtmlPreviewHandle } from './components/HtmlPreview'
 import { ImportSummaryPanel } from './components/ImportSummaryPanel'
 import { ExportMenu, PreviewSettings, ToolbarMenu } from './components/DocumentMenus'
 import { ExportPreview } from './components/ExportPreview'
@@ -31,7 +33,13 @@ import { RevisionPanel } from './components/RevisionPanel'
 import { ShortcutHelp } from './components/ShortcutHelp'
 import { StatsPopover } from './components/StatsPopover'
 import { IS_STATIC_DEPLOYMENT } from './deployment'
-import { DOCUMENT_MODES, documentAsMarkdown, documentHeadingTitle, normalizeDocumentMode } from './documentMode'
+import { DOCUMENT_MODES, documentAsMarkdown, documentHeadingTitle, documentPlainText, normalizeDocumentMode } from './documentMode'
+import { documentIdFromUrl } from './documentSearch'
+import { convertDocumentFormat } from './documentConversion'
+import { inlineHtmlAssets, referencedHtmlAssetPaths } from './htmlAssets'
+import { createWorkspaceArchive, importWorkspaceArchive } from './workspaceArchive'
+import { TemplatePicker } from './components/TemplatePicker'
+import type { DocumentTemplate } from './documentTemplates'
 import { useDebouncedStats } from './hooks/useDebouncedStats'
 import { useI18n } from './i18n'
 import { readImportSummary, type ImportSummary } from './importSummary'
@@ -53,8 +61,10 @@ import {
   listWorkspaceDrafts,
   loadPreference,
   renameWorkspaceDocument,
+  updateWorkspaceDocumentMetadata,
   savePreference,
   setDocumentTrashed,
+  type DraftMetadata,
   type PersistenceStatus,
   type StoredAsset,
   type StoredDraft,
@@ -62,6 +72,8 @@ import {
 import { isThemeName } from './themeConfig'
 import { DEFAULT_EXPORT_SETTINGS, normalizeExportSettings } from './exportSettings'
 import { portableHtml } from './portableHtml'
+import { mergeTextEdit } from './textChanges'
+import type { ChangeSet } from '@codemirror/state'
 import {
   DEFAULT_PREVIEW_TYPOGRAPHY,
   normalizePreviewTypography,
@@ -144,6 +156,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const [outlineCollapsed, setOutlineCollapsed] = useState(() => loadPreference('outline-collapsed', false))
   const [commandOpen, setCommandOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
   const [shortcuts, setShortcuts] = useState(() => {
     try { return normalizeShortcuts(loadPreference('shortcuts', {})) }
     catch { return { ...DEFAULT_SHORTCUTS } }
@@ -151,10 +164,10 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const [focusMode, setFocusMode] = useState(false)
   const [typewriterMode, setTypewriterMode] = useState(false)
   const [syncEnabled, setSyncEnabled] = useState(() => loadPreference('sync-enabled', true))
-  const [mobileView, setMobileView] = useState<'editor' | 'preview'>('editor')
+  const [mobileView, setMobileView] = useState<'editor' | 'preview'>(() => loadPreference<unknown>('show-source', !loadPreference('live-editing', true)) !== false ? 'editor' : 'preview')
   const visualEditing = mode === 'markdown'
   const canHideSource = visualEditing || mode === 'html'
-  const [showMarkdownSource, setShowMarkdownSource] = useState(() => loadPreference<unknown>('show-source', !loadPreference('live-editing', false)) !== false)
+  const [showMarkdownSource, setShowMarkdownSource] = useState(() => loadPreference<unknown>('show-source', !loadPreference('live-editing', true)) !== false)
   const [showHtmlSource, setShowHtmlSource] = useState(() => loadPreference('html-show-source', false))
   const showVisualSource = mode === 'html' ? showHtmlSource : showMarkdownSource
   const [toolbarCollapsed, setToolbarCollapsed] = useState(() => loadPreference('toolbar-collapsed', false))
@@ -188,8 +201,17 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateError, setUpdateError] = useState('')
   const [persistenceStatus, setPersistenceStatus] = useState<PersistenceStatus>('idle')
-  const [persistence, setPersistence] = useState(() => new DraftPersistenceSession({ documentId: initialDocumentId, onStatusChange: setPersistenceStatus }))
+  const remoteChangeRef = useRef<(draft: StoredDraft, changes: ChangeSet) => void>(() => {})
+  const [persistence, setPersistence] = useState(() => new DraftPersistenceSession({
+    documentId: initialDocumentId, onStatusChange: setPersistenceStatus,
+    onRemoteChange: (draft, changes) => remoteChangeRef.current(draft, changes),
+  }))
+  const persistenceRef = useRef(persistence)
+  persistenceRef.current = persistence
+  const storageReadyRef = useRef(storageReady)
+  storageReadyRef.current = storageReady
   const initialPersistence = useRef(persistence).current
+  const initialHydratedRef = useRef(false)
   const documentId = persistence.documentId
   const deferredDocument = useDeferredValue(useMemo(() => ({ documentId, markdown }), [documentId, markdown]))
   const deferredMarkdown = deferredDocument.documentId === documentId ? deferredDocument.markdown : markdown
@@ -201,10 +223,12 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const workspaceRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<EditorHandle>(null)
   const previewRef = useRef<PreviewHandle>(null)
+  const htmlPreviewRef = useRef<HtmlPreviewHandle>(null)
   const writingPaneRef = useRef<'source' | 'preview' | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const assetInputRef = useRef<HTMLInputElement>(null)
-  const { stats, available } = useDebouncedStats(markdown)
+  const countedText = useMemo(() => mode === 'html' ? documentPlainText(markdown, mode) : markdown, [markdown, mode])
+  const { stats, available } = useDebouncedStats(countedText)
   const saveWarning = persistenceStatus === 'error' || persistenceStatus === 'conflict'
   const saveLabel = t(persistenceStatus === 'conflict'
     ? IS_STATIC_DEPLOYMENT ? 'Changed in another tab. Download a backup.' : 'Changed elsewhere. Save to keep a copy.'
@@ -215,28 +239,38 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const fileSaveLabel = t(fileBusy === 'saving' ? 'Saving file…' : fileDirty ? 'File has unsaved changes' : 'Saved to file')
   const totalLines = Math.max(1, markdown.split('\n').length)
   const headings = useMemo(() => mode === 'markdown' ? collectHeadings(markdown) : [], [markdown, mode])
-  const title = name || headings.find((heading) => heading.level === 1)?.text || t('Untitled document')
-  const referencedAssets = useMemo(() => mode === 'markdown' ? referencedAssetPaths(markdown) : new Set<string>(), [markdown, mode])
+  const title = name || documentHeadingTitle(markdown, mode) || t('Untitled document')
+  const referencedAssets = useMemo(() => mode === 'markdown' ? referencedAssetPaths(markdown) : mode === 'html' ? referencedHtmlAssetPaths(markdown) : new Set<string>(), [markdown, mode])
   activeLineRef.current = activeLine
 
-  const changeMarkdown = useCallback((content: string) => {
-    if (content !== currentDocumentRef.current.markdown) documentVersionRef.current += 1
+  const changeMarkdown = useCallback((content: string, remote = false, changes?: ChangeSet, previous?: string) => {
+    if (!remote && currentDocumentRef.current.mode === 'html') {
+      const refreshed = refreshHtmlRuntimeState(content, currentDocumentRef.current.markdown)
+      if (refreshed !== content) { content = refreshed; changes = undefined; previous = undefined }
+    }
+    if (!remote && content !== currentDocumentRef.current.markdown) documentVersionRef.current += 1
     currentDocumentRef.current.markdown = content
     setMarkdown(content)
+    // Persist the edit during the input event, before a refresh can discard React effects.
+    if (!remote && storageReadyRef.current) persistenceRef.current.update(content, undefined, changes, previous)
   }, [])
 
   const changeVisualMarkdown = useCallback((next: string, previous: string, target: Element) => {
-    if (previous !== currentDocumentRef.current.markdown) return false
-    editorRef.current?.replaceFromPreview(next, target)
+    editorRef.current?.replaceFromPreview(mergeTextEdit(previous, next, currentDocumentRef.current.markdown), target)
     return true
   }, [])
 
-  const changeVisualHtml = useCallback((next: string, target?: Element) => {
-    editorRef.current?.replaceFromPreview(next, target ?? null)
+  const changeVisualHtml = useCallback((next: string, target?: Element, previous = currentDocumentRef.current.markdown) => {
+    editorRef.current?.replaceFromPreview(mergeTextEdit(previous, next, currentDocumentRef.current.markdown), target ?? null)
   }, [])
 
-  const changeMode = useCallback((nextMode: DocumentMode) => {
-    if (nextMode !== currentDocumentRef.current.mode) documentVersionRef.current += 1
+  const readCurrentSource = useCallback(async () => {
+    if (currentDocumentRef.current.mode === 'html') await htmlPreviewRef.current?.flush()
+    return currentDocumentRef.current.markdown
+  }, [])
+
+  const changeMode = useCallback((nextMode: DocumentMode, remote = false) => {
+    if (!remote && nextMode !== currentDocumentRef.current.mode) documentVersionRef.current += 1
     currentDocumentRef.current.mode = nextMode
     setMode(nextMode)
     if (nextMode === 'html') setMobileView('preview')
@@ -249,14 +283,33 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     setStatsOpen(false)
   }, [])
 
+  remoteChangeRef.current = (draft, changes) => {
+    if (draft.id !== persistenceRef.current.documentId) return
+    editorRef.current?.replaceFromRemote(draft.content, changes)
+    changeMarkdown(draft.content, true)
+    changeMode(normalizeDocumentMode(draft.metadata.mode), true)
+    const nextName = typeof draft.metadata.name === 'string' ? draft.metadata.name : null
+    const summary = readImportSummary(draft.metadata.importSummary)
+    currentDocumentRef.current.name = nextName
+    currentDocumentRef.current.importSummary = summary ? JSON.stringify(summary) : null
+    setDocumentName(nextName)
+    setImportSummary(summary)
+    if (isThemeName(draft.metadata.theme)) {
+      currentDocumentRef.current.theme = draft.metadata.theme
+      setTheme(draft.metadata.theme)
+    }
+  }
+
   useEffect(() => {
+    if (initialHydratedRef.current || persistenceRef.current !== initialPersistence) return
     let cancelled = false
     void Promise.all([
       initialPersistence.initialize(initialSampleRef.current, { theme: 'Light' }),
       listAssets().catch(() => []),
     ]).then(([draft, storedAssets]) => {
-      if (cancelled) return
-      changeMarkdown(draft.content)
+      if (cancelled || initialHydratedRef.current || persistenceRef.current !== initialPersistence) return
+      initialHydratedRef.current = true
+      changeMarkdown(draft.content, true)
       changeMode(normalizeDocumentMode(draft.metadata.mode))
       const summary = readImportSummary(draft.metadata.importSummary)
       setImportSummary(summary)
@@ -283,8 +336,11 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   }, [persistence, storageReady])
 
   useEffect(() => {
-    if (storageReady) persistence.update(markdown, { theme, mode, importSummary: importSummaryData, name })
-  }, [storageReady, markdown, mode, persistence, theme, importSummaryData, name])
+    if (storageReady) {
+      const current = currentDocumentRef.current
+      persistence.update(current.markdown, { theme: current.theme, mode: current.mode, importSummary: current.importSummary, name: current.name })
+    }
+  }, [storageReady, mode, persistence, theme, importSummaryData, name])
 
   useEffect(() => { onLinkedFileChange(documentId, linkedFile) }, [documentId, linkedFile, onLinkedFileChange])
 
@@ -324,7 +380,10 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
 
   const onDocumentChange = useCallback(async (id: string, revealSummary = false, message = '') => {
     const version = documentVersionRef.current
-    const nextPersistence = new DraftPersistenceSession({ documentId: id, onStatusChange: setPersistenceStatus })
+    const nextPersistence = new DraftPersistenceSession({
+      documentId: id, onStatusChange: setPersistenceStatus,
+      onRemoteChange: (draft, changes) => remoteChangeRef.current(draft, changes),
+    })
     const [draft, storedAssets] = await Promise.all([
       nextPersistence.initialize(),
       listAssets().catch(() => []),
@@ -333,7 +392,8 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
 
     // Commit the session and its content together; the workspace stays mounted while reading.
     setPersistence(nextPersistence)
-    changeMarkdown(draft.content)
+    persistenceRef.current = nextPersistence
+    changeMarkdown(draft.content, true)
     changeMode(normalizeDocumentMode(draft.metadata.mode))
     const summary = readImportSummary(draft.metadata.importSummary)
     setImportSummary(summary)
@@ -364,6 +424,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     setUpdateBusy(true)
     setUpdateError('')
     try {
+      await readCurrentSource()
       const version = documentVersionRef.current
       const current = currentDocumentRef.current
       // Include edits whose React persistence effect has not run yet.
@@ -419,6 +480,12 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     if (!inputFile && !canOpenLocalFile) { fileInputRef.current?.click(); return }
     fileBusyRef.current = true
     setFileBusy('opening')
+    try { await readCurrentSource() } catch (error) {
+      fileBusyRef.current = false
+      setFileBusy(null)
+      showNotice(error instanceof Error ? error.message : t('Could not save. Try again.'))
+      return
+    }
     const openingVersion = documentVersionRef.current
     const canReplaceDocument = () => {
       if (document.querySelector('dialog.source-block-overlay[open], dialog.table-editor-overlay[open], .markdown-link-form, .html-link-form')) {
@@ -442,12 +509,13 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       }
       return canReplaceDocument()
     }
-    const openDocument = async (content: string, nextMode: DocumentMode, summary: ImportSummary | null, linked: LinkedFile | null, message: string, fileName: string) => {
+    const openDocument = async (content: string, nextMode: DocumentMode, summary: ImportSummary | null, linked: LinkedFile | null, message: string, fileName: string, metadata: DraftMetadata = {}) => {
       if (!await backUpBeforeReplacing()) return
       const draft = await createWorkspaceDocument(content, {
-        theme: currentDocumentRef.current.theme, mode: nextMode,
-        name: documentHeadingTitle(content) ? null : fileName.replace(/\.[^.]+$/, '').slice(0, 120) || null,
+        theme: currentDocumentRef.current.theme,
+        name: nextMode !== 'html' && documentHeadingTitle(content, nextMode) ? null : fileName.replace(/\.[^.]+$/, '').slice(0, 120) || null,
         importSummary: summary ? JSON.stringify(summary) : null,
+        ...metadata, mode: nextMode,
       })
       if (!canReplaceDocument()) return
       onLinkedFileChange(draft.id, linked)
@@ -461,10 +529,20 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
         if (assetBusy) return
         setAssetBusy(true)
         try {
-          const project = await importProjectArchive(file)
+          if (!await backUpBeforeReplacing()) return
+          const entries = await readProjectArchiveEntries(file)
+          if (!canReplaceDocument()) return
+          const workspace = await importWorkspaceArchive(file, entries)
+          if (workspace) {
+            await refreshAssets()
+            if (canReplaceDocument()) await onDocumentChange(workspace.documents[0].id, false,
+              t('{count} documents imported', { count: workspace.documents.length }))
+            return
+          }
+          const project = await importProjectArchive(file, entries)
           await refreshAssets()
           await openDocument(project.markdown, project.mode, project.importSummary ?? null, null,
-            project.importSummary?.warnings.length ? '' : t('Opened project {file}', { file: file.name }), project.documentName)
+            project.importSummary?.warnings.length ? '' : t('Opened project {file}', { file: file.name }), project.documentName, project.metadata)
         } catch (error) {
           showNotice(error instanceof Error ? error.message : t('Could not open project archive'))
         } finally {
@@ -543,7 +621,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       fileBusyRef.current = false
       setFileBusy(null)
     }
-  }, [assetBusy, hydrated, onDocumentChange, onLinkedFileChange, persistence, refreshAssets, showNotice, t])
+  }, [assetBusy, hydrated, onDocumentChange, onLinkedFileChange, persistence, readCurrentSource, refreshAssets, showNotice, t])
 
   const handleDroppedFiles = useCallback(async (files: readonly File[]) => {
     const documentFile = files.find((file) => /\.(?:md|markdown|txt|mmd|mermaid|docx|doc|html|htm|zip)$/i.test(file.name))
@@ -552,10 +630,13 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     if (assetFiles.length) await handleAssetFiles(assetFiles, !documentFile && mode !== 'html')
   }, [handleAssetFiles, loadFile, mode])
 
-  const downloadSource = useCallback(() => {
-    downloadBlob(markdown, `${DOCUMENT_MODES[mode].mime};charset=utf-8`, `${documentTitle(markdown, name)}.${DOCUMENT_MODES[mode].extension}`)
+  const downloadSource = useCallback(async () => {
+    try {
+    const source = await readCurrentSource()
+    downloadBlob(source, `${DOCUMENT_MODES[mode].mime};charset=utf-8`, `${documentTitle(markdown, name)}.${DOCUMENT_MODES[mode].extension}`)
     showNotice(t('{format} downloaded', { format: t(DOCUMENT_MODES[mode].label) }))
-  }, [markdown, mode, name, showNotice, t])
+    } catch (error) { showNotice(error instanceof Error ? error.message : t('Could not save. Try again.')) }
+  }, [markdown, mode, name, readCurrentSource, showNotice, t])
 
   const saveFile = useCallback(async (saveAs = false) => {
     if (fileBusyRef.current || wordImportBusyRef.current || assetBusy) return
@@ -564,7 +645,8 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     setFileBusy('saving')
     setFileError('')
     try {
-      const saved = await writeLocalFile(markdown, mode, `${documentTitle(markdown, name)}.${DOCUMENT_MODES[mode].extension}`, linkedFile, saveAs)
+      const source = await readCurrentSource()
+      const saved = await writeLocalFile(source, mode, `${documentTitle(markdown, name)}.${DOCUMENT_MODES[mode].extension}`, linkedFile, saveAs)
       if (saved) {
         setLinkedFile(saved)
         setFileSaveFailed(false)
@@ -579,7 +661,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       fileBusyRef.current = false
       setFileBusy(null)
     }
-  }, [assetBusy, downloadSource, linkedFile, markdown, mode, name, showNotice, t])
+  }, [assetBusy, downloadSource, linkedFile, markdown, mode, name, readCurrentSource, showNotice, t])
 
   const saveDocument = useCallback(async () => {
     if (IS_STATIC_DEPLOYMENT) { await saveFile(); return }
@@ -587,6 +669,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     fileBusyRef.current = true
     setFileBusy('saving')
     try {
+      await readCurrentSource()
       const current = currentDocumentRef.current
       if (!storageReady) {
         const version = documentVersionRef.current
@@ -612,13 +695,19 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       fileBusyRef.current = false
       setFileBusy(null)
     }
-  }, [assetBusy, clientExporting, onDocumentChange, persistence, saveFile, showNotice, storageReady, t])
+  }, [assetBusy, clientExporting, onDocumentChange, persistence, readCurrentSource, saveFile, showNotice, storageReady, t])
 
   const downloadHtml = useCallback(async () => {
-    if (mode === 'html') { downloadSource(); return }
     if (clientExporting) return
     setClientExporting('html')
     try {
+      if (mode === 'html') {
+        const source = await readCurrentSource()
+        const portable = await inlineHtmlAssets(source, await listAssets())
+        downloadBlob(portable, 'text/html;charset=utf-8', documentTitle(markdown, name) + '.html')
+        showNotice(t('Portable HTML downloaded'))
+        return
+      }
       const { renderHtmlSnapshot } = await import('./htmlExport')
       const snapshot = await renderHtmlSnapshot(markdown, mode, theme, previewTypography.mermaidFontSize)
       downloadBlob(portableHtml(markdown, mode, theme, exportStyle, locale, snapshot.html, snapshot.css, documentTitle(markdown, name), exportSettings), 'text/html;charset=utf-8', `${documentTitle(markdown, name)}.html`)
@@ -628,14 +717,15 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     } finally {
       setClientExporting(null)
     }
-  }, [clientExporting, downloadSource, exportSettings, exportStyle, locale, markdown, mode, name, previewTypography.mermaidFontSize, showNotice, t, theme])
+  }, [clientExporting, exportSettings, exportStyle, locale, markdown, mode, name, previewTypography.mermaidFontSize, readCurrentSource, showNotice, t, theme])
 
   const downloadProject = useCallback(async (scope: 'all' | 'document' = 'document') => {
     if (clientExporting) return
     setClientExporting('project')
     try {
-      const title = documentTitle(markdown, name)
-      const archive = await createProjectArchive(markdown, title, assets, mode, scope)
+      const source = await readCurrentSource()
+      const title = documentTitle(source, name)
+      const archive = await createProjectArchive(source, title, assets, mode, scope, { ...persistence.currentMetadata, mode, name })
       downloadBlob(archive, 'application/zip', `${title}.markword.zip`)
       const available = new Set(assets.map((asset) => asset.path))
       const missingCount = [...referencedAssets].filter((path) => !available.has(path)).length
@@ -647,7 +737,26 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     } finally {
       setClientExporting(null)
     }
-  }, [assets, clientExporting, markdown, mode, name, referencedAssets, showNotice, t])
+  }, [assets, clientExporting, mode, name, persistence, readCurrentSource, referencedAssets, showNotice, t])
+
+  const downloadWorkspace = useCallback(async () => {
+    if (clientExporting) return
+    setClientExporting('project')
+    try {
+      await readCurrentSource()
+      const current = currentDocumentRef.current
+      persistence.update(current.markdown, { theme: current.theme, mode: current.mode, importSummary: current.importSummary, name: current.name })
+      await persistence.flush()
+      const [documents, localAssets] = await Promise.all([listWorkspaceDrafts(), listAssets()])
+      const archive = await createWorkspaceArchive(documents, localAssets, documentId)
+      downloadBlob(archive, 'application/zip', 'Markword-documents.zip')
+      showNotice(t('All documents ZIP downloaded'))
+    } catch (error) {
+      showNotice(error instanceof Error ? t(error.message) : t('Could not create all documents ZIP'))
+    } finally {
+      setClientExporting(null)
+    }
+  }, [clientExporting, documentId, persistence, readCurrentSource, showNotice, t])
 
   const downloadLocalAsset = useCallback((asset: StoredAsset) => {
     downloadBlob(asset.blob, asset.type || 'application/octet-stream', asset.name)
@@ -740,12 +849,13 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
 
   const createManualSnapshot = useCallback(async () => {
     try {
+      await readCurrentSource()
       await persistence.snapshot('manual')
       showNotice(t('Current revision created'))
     } catch (error) {
       showNotice(error instanceof Error ? error.message : t('Could not create revision'))
     }
-  }, [persistence, showNotice, t])
+  }, [persistence, readCurrentSource, showNotice, t])
 
   const updateShortcuts = useCallback((next: ShortcutMap) => {
     try {
@@ -757,7 +867,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     }
   }, [])
 
-  const runDocumentAction = useCallback(async (operation: (draft: StoredDraft, select: (id: string) => Promise<void>) => Promise<void>, copyCurrent = false) => {
+  const runDocumentAction = useCallback(async (operation: (draft: StoredDraft, select: (id: string) => Promise<void>) => Promise<void>, { copyCurrent = false, allowPending = false }: { copyCurrent?: boolean; allowPending?: boolean } = {}) => {
     if (!storageReady) throw new DocumentActionError(t('Could not save your current document. Download a backup before switching.'))
     if (document.querySelector('.markdown-link-form, .html-link-form')) throw new DocumentActionError(t('Apply or cancel the link edit before changing documents.'))
     if (fileBusyRef.current || wordImportBusyRef.current || assetBusy || clientExporting) {
@@ -767,6 +877,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     setDocumentBusy(true)
     setFileBusy('opening')
     try {
+      await readCurrentSource()
       const version = documentVersionRef.current
       const current = currentDocumentRef.current
       persistence.update(current.markdown, { theme: current.theme, mode: current.mode, importSummary: current.importSummary, name: current.name })
@@ -774,7 +885,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       try {
         draft = copyCurrent
           ? await persistence.createCopy({ name: t('Copy of {name}', { name: storedDocumentName({ content: current.markdown, metadata: { name: current.name } }) }).slice(0, 120) })
-          : await persistence.flush()
+          : await (allowPending ? persistence.prepareToLeave() : persistence.flush())
       } catch (error) {
         throw new DocumentActionError(t(error instanceof DraftConflictError
           ? 'Another tab saved changes. Save a copy to keep these edits.'
@@ -798,7 +909,40 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       setDocumentBusy(false)
       setFileBusy(null)
     }
-  }, [assetBusy, clientExporting, onDocumentChange, persistence, storageReady, t])
+  }, [assetBusy, clientExporting, onDocumentChange, persistence, readCurrentSource, storageReady, t])
+
+  const convertMode = async (nextMode: DocumentMode) => {
+    const currentMode = currentDocumentRef.current.mode
+    if (nextMode === currentMode) return
+    try { await readCurrentSource() } catch (error) { showNotice(error instanceof Error ? error.message : t('Could not save. Try again.')); return }
+    if (!((currentMode === 'markdown' && nextMode === 'html') || (currentMode === 'html' && nextMode === 'markdown'))) {
+      changeMode(nextMode)
+      return
+    }
+    try {
+      await runDocumentAction(async (draft, select) => {
+        const converted = await convertDocumentFormat(draft.content, currentMode, nextMode, currentDocumentRef.current.theme, previewTypography.mermaidFontSize)
+        if (converted.warnings.length) {
+          const summary: ImportSummary = { fileName: storedDocumentName(draft) + '.html', restoredSource: false, warnings: converted.warnings }
+          const copy = await createWorkspaceDocument(converted.content, {
+            ...draft.metadata, mode: nextMode,
+            name: t('{name} (Markdown)', { name: storedDocumentName(draft) }).slice(0, 120),
+            importSummary: JSON.stringify(summary),
+          })
+          await select(copy.id)
+          changeImportSummary(summary)
+          showNotice(t('Created a Markdown copy; the original HTML document is kept.'))
+        } else {
+          await persistence.snapshot('pre-open')
+          persistence.update(converted.content, { ...draft.metadata, mode: nextMode, importSummary: null })
+          changeMarkdown(converted.content, true)
+          changeMode(nextMode)
+          changeImportSummary(null)
+        }
+      })
+      setMobileView('preview')
+    } catch (error) { showNotice((error as Error).message) }
+  }
 
   const createDocument = useCallback(() => runDocumentAction(async (_draft, select) => {
     await select((await createWorkspaceDocument('', { mode: 'markdown', theme: currentDocumentRef.current.theme, name: null })).id)
@@ -808,7 +952,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     const target = await getCurrentDraft(id)
     if (!target || target.trashedAt) throw new DocumentActionError(t('This document is unavailable. Refresh the list and try again.'))
     await select(id)
-  })
+  }, { allowPending: true })
 
   const duplicateDocument = (id: string) => runDocumentAction(async (draft, select) => {
     if (id === documentId) { await select(draft.id); return }
@@ -816,7 +960,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     if (!original || original.trashedAt) throw new DocumentActionError(t('Document not found'))
     const copy = await createWorkspaceDocument(original.content, { ...original.metadata, name: t('Copy of {name}', { name: storedDocumentName(original) }).slice(0, 120) })
     await select(copy.id)
-  }, id === documentId)
+  }, { copyCurrent: id === documentId })
 
   const renameDocument = (id: string, nextName: string, version: number) => runDocumentAction(async (draft) => {
     if (id !== documentId) { await renameWorkspaceDocument(id, nextName, version); return }
@@ -827,6 +971,46 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     persistence.update(draft.content, { ...draft.metadata, name: trimmed })
     await persistence.flush()
   })
+
+  const organizeDocument = (id: string, metadata: DraftMetadata, version: number) => runDocumentAction(async (draft) => {
+    if (id !== documentId) { await updateWorkspaceDocumentMetadata(id, metadata, version); return }
+    persistence.update(draft.content, { ...draft.metadata, ...metadata })
+    await persistence.flush()
+  })
+
+  const createFromTemplate = async (template: DocumentTemplate) => {
+    try {
+      await runDocumentAction(async (_draft, select) => {
+        const next = await createWorkspaceDocument(template.content, { mode: template.mode, theme: currentDocumentRef.current.theme, name: null })
+        await select(next.id)
+      })
+      if (template.mode === 'html') setShowHtmlSource(false)
+      else setShowMarkdownSource(false)
+      setMobileView('preview')
+      setTemplatesOpen(false)
+    } catch (error) { showNotice((error as Error).message) }
+  }
+
+  const openLinkedDocument = (href: string) => {
+    const id = documentIdFromUrl(href)
+    if (id) void openDocument(id).catch((error: Error) => showNotice(error.message))
+  }
+  const linkedDocumentRef = useRef(openLinkedDocument)
+  linkedDocumentRef.current = openLinkedDocument
+  useEffect(() => {
+    const follow = (event: MouseEvent) => {
+      const anchor = (event.target as Element).closest?.('a[href]')
+      const href = anchor?.getAttribute('href')
+      if (!href || !documentIdFromUrl(href)) return
+      event.preventDefault()
+      event.stopPropagation()
+      linkedDocumentRef.current(href)
+    }
+    const navigate = () => linkedDocumentRef.current(window.location.href)
+    document.addEventListener('click', follow, true)
+    window.addEventListener('popstate', navigate)
+    return () => { document.removeEventListener('click', follow, true); window.removeEventListener('popstate', navigate) }
+  }, [])
 
   const trashDocument = (id: string, version: number) => runDocumentAction(async (draft, select) => {
     let nextId: string | undefined
@@ -848,10 +1032,27 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   }, [setDocumentsOpen])
 
   const enterFocus = useCallback(() => {
-    setMobileView('editor')
+    setMobileView(canHideSource && !showVisualSource ? 'preview' : 'editor')
     setFocusMode(true)
-    requestAnimationFrame(() => editorRef.current?.focus())
-  }, [])
+    if (canHideSource && !showVisualSource) {
+      requestAnimationFrame(() => {
+        const frame = document.querySelector<HTMLIFrameElement>('.html-preview-frame')
+        const active = frame?.contentDocument?.activeElement as HTMLElement | null
+        if (active?.isContentEditable) active.focus({ preventScroll: true })
+        else {
+          const selection = document.getSelection()
+          const node = selection?.anchorNode
+          const anchor = node?.nodeType === Node.ELEMENT_NODE ? node as Element : node?.parentElement
+          const field = anchor?.closest<HTMLElement>('.markdown-body [contenteditable="true"], .markdown-body [contenteditable="plaintext-only"]')
+            ?? document.querySelector<HTMLElement>('.markdown-body [contenteditable="true"], .markdown-body [contenteditable="plaintext-only"]')
+          const range = field && selection?.rangeCount && field.contains(selection.anchorNode) && field.contains(selection.focusNode)
+            ? selection.getRangeAt(0).cloneRange() : null
+          field?.focus({ preventScroll: true })
+          if (range) { selection!.removeAllRanges(); selection!.addRange(range) }
+        }
+      })
+    } else requestAnimationFrame(() => editorRef.current?.focus())
+  }, [canHideSource, showVisualSource])
   const exitFocus = useCallback(() => {
     setFocusMode(false)
     requestAnimationFrame(() => {
@@ -864,6 +1065,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const commandActions = useMemo<CommandAction[]>(() => [
     { id: 'commands', label: t('Open command palette'), run: () => setCommandOpen(true) },
     { id: 'documents', label: t('Documents'), description: t('Find and switch between saved documents'), keywords: 'notes workspace library 文件 工作區', run: () => { setImportSummaryOpen(false); setStatsOpen(false); setDocumentsOpen(true) } },
+    { id: 'templates', label: t('Templates'), keywords: 'class notes reading study 模板 課堂 筆記', run: () => setTemplatesOpen(true) },
     { id: 'new-document', label: t('New document'), keywords: 'create blank 新建 文件', run: () => { void createDocument().catch((error: Error) => showNotice(error.message)) } },
     { id: 'open', label: t('Open document or project'), description: t('Open Markdown, text, Mermaid, Word, HTML, or a Markword ZIP'), keywords: 'file upload import word docx html project 匯入 轉換 檔案 專案', run: () => void loadFile() },
     { id: 'assets', label: t('Manage local assets'), description: t('Images, video, audio, and attachments'), keywords: 'asset media image video attachment 圖片 影片 附件', run: () => setAssetsOpen(true) },
@@ -873,7 +1075,8 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     { id: 'download-source', label: t('Download source'), description: t('Keep the editable source'), keywords: 'download export 匯出 下載', run: downloadSource },
     { id: 'save-project', label: t('Download project ZIP'), description: t('Document and referenced local assets'), keywords: 'export zip share 匯出 分享', run: () => void downloadProject() },
     { id: 'save-asset-library', label: t('Download document and asset library ZIP'), description: t('Current document and all local assets; revisions not included'), keywords: 'export zip backup library 匯出 備份 資產庫', run: () => void downloadProject('all') },
-    { id: 'save-html', label: t(mode === 'html' ? 'Download HTML' : 'Download portable HTML'), keywords: 'export self contained 匯出', run: () => void downloadHtml() },
+    { id: 'save-workspace', label: t('All documents ZIP'), description: t('Documents, folders, tags and local assets'), keywords: 'export zip backup all documents 匯出 全部 文件 備份', run: () => void downloadWorkspace() },
+    { id: 'save-html', label: t('Download portable HTML'), keywords: 'export self contained 匯出', run: () => void downloadHtml() },
     { id: 'search', label: t('Search document'), run: () => runInSource(() => editorRef.current?.search()) },
     ...(canHideSource ? [{ id: 'live-editing', label: t(showVisualSource ? 'Single-page editing' : 'Split editing'), keywords: 'single split source 單頁 雙欄 原始碼', run: toggleSource }] : []),
     ...(mode !== 'html' ? [{ id: 'insert-heading', label: t('Insert: Heading 2'), description: t('## Heading'), keywords: '/ heading 標題', run: () => runInSource(() => editorRef.current?.insert(`\n${t('## Heading')}\n`, 4)) }] : []),
@@ -889,7 +1092,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     { id: 'snapshot', label: t('Create current revision'), description: t('Save to local revision history'), run: () => void createManualSnapshot() },
     { id: 'revisions', label: t('Open revision history'), description: t('Preview, download, or restore an older revision'), run: () => setRevisionsOpen(true) },
     { id: 'shortcuts', label: t('Show keyboard shortcuts'), run: () => setHelpOpen(true) },
-  ].map((action) => ({ ...action, shortcut: formatShortcut(shortcuts[action.id]) })), [canHideSource, createDocument, createManualSnapshot, downloadHtml, downloadSource, downloadProject, enterFocus, exitFocus, focusMode, loadFile, mode, runInSource, saveDocument, saveFile, setDocumentsOpen, shortcuts, showNotice, showVisualSource, syncEnabled, t, toggleSource, typewriterMode])
+  ].map((action) => ({ ...action, shortcut: formatShortcut(shortcuts[action.id]) })), [canHideSource, createDocument, createManualSnapshot, downloadHtml, downloadSource, downloadProject, downloadWorkspace, enterFocus, exitFocus, focusMode, loadFile, mode, runInSource, saveDocument, saveFile, setDocumentsOpen, shortcuts, showNotice, showVisualSource, syncEnabled, t, toggleSource, typewriterMode])
 
   useEffect(() => {
     if (!hydrated) return
@@ -954,7 +1157,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       <div className="workspace-sidebar">
         {mode === 'markdown' && mobileOutlineOpen ? <button className="outline-scrim" type="button" aria-label={t('Collapse document outline')} onClick={() => setMobileOutlineOpen(false)} /> : null}
         {documentsOpen ? <DocumentPanel currentId={documentId} busy={Boolean(fileBusy) || assetBusy || Boolean(clientExporting)} onClose={closeDocuments}
-          onOpen={openDocument} onDuplicate={duplicateDocument} onRename={renameDocument} onTrash={trashDocument} onRestore={restoreDocument}
+          onOpen={openDocument} onDuplicate={duplicateDocument} onRename={renameDocument} onOrganize={organizeDocument} onTrash={trashDocument} onRestore={restoreDocument}
           onSaveCopy={persistenceStatus === 'conflict' ? () => duplicateDocument(documentId) : undefined} /> : null}
         {mode === 'markdown' && !documentsOpen ? <OutlinePanel mobileOpen={mobileOutlineOpen} onMobileClose={() => setMobileOutlineOpen(false)} headings={headings} collapsed={outlineCollapsed} activeLine={activeLine} onCollapsedChange={setOutlineCollapsed} onJump={(line) => {
           if (visualEditing && !showVisualSource) {
@@ -974,18 +1177,19 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           <button className="toolbar-button open-trigger" type="button" disabled={Boolean(fileBusy) || importingWord} onClick={() => void loadFile()} aria-label={t(importingWord ? 'Converting Word…' : 'Open document or project')} title={t('Open document or project')}><FolderOpen size={17} aria-hidden="true" /><span>{t(importingWord ? 'Converting Word…' : 'Open')}</span></button>
           <button className="toolbar-button save-trigger" type="button" disabled={Boolean(fileBusy) || assetBusy} onClick={() => void saveDocument()} aria-label={t(!IS_STATIC_DEPLOYMENT ? 'Save' : canSaveLocalFile ? 'Save file' : 'Download source')} title={t(!IS_STATIC_DEPLOYMENT ? 'Save' : canSaveLocalFile ? 'Save file' : 'Download source')}><Save size={17} aria-hidden="true" /><span>{t(fileBusy === 'saving' ? 'Saving…' : !IS_STATIC_DEPLOYMENT || canSaveLocalFile ? 'Save' : 'Download')}</span></button>
           <button className="toolbar-button workspace-toolbar-toggle" type="button" aria-label={t(toolbarCollapsed ? 'Show toolbar' : 'Hide toolbar')} title={t(toolbarCollapsed ? 'Show toolbar' : 'Hide toolbar')} aria-controls="workspace-tools" aria-expanded={!toolbarCollapsed} onClick={() => setToolbarCollapsed((collapsed) => !collapsed)}>{toolbarCollapsed ? <PanelTopOpen size={17} aria-hidden="true" /> : <PanelTopClose size={17} aria-hidden="true" />}</button>
-          <ExportMenu mode={mode} disabled={!markdown.trim()} exporting={exporting} clientExporting={clientExporting} exportStyle={exportStyle} onStyleChange={setExportStyle} onPreview={() => setExportPreviewOpen(true)} hasAssets={referencedAssets.size > 0} onSource={downloadSource} onSaveAs={canSaveLocalFile ? () => void saveFile(true) : undefined} onProject={(scope) => void downloadProject(scope)} onHtml={() => void downloadHtml()} onExport={(format) => void handleExport(format)} />
+          <ExportMenu mode={mode} disabled={!markdown.trim()} exporting={exporting} clientExporting={clientExporting} exportStyle={exportStyle} onStyleChange={setExportStyle} onPreview={() => setExportPreviewOpen(true)} hasAssets={referencedAssets.size > 0} onSource={downloadSource} onSaveAs={canSaveLocalFile ? () => void saveFile(true) : undefined} onProject={(scope) => void downloadProject(scope)} onWorkspace={() => void downloadWorkspace()} onHtml={() => void downloadHtml()} onExport={(format) => void handleExport(format)} />
         </nav>
       </header>
 
       <nav id="workspace-tools" className="workspace-toolbar" aria-label={t('Workspace tools')}>
-        <select className="document-mode" aria-label={t('Document mode')} value={mode} disabled={documentBusy} onChange={(event) => changeMode(normalizeDocumentMode(event.target.value))}>
+        <select className="document-mode" aria-label={t('Document mode')} value={mode} disabled={documentBusy} onChange={(event) => void convertMode(normalizeDocumentMode(event.target.value))}>
           {(Object.keys(DOCUMENT_MODES) as DocumentMode[]).map((value) => <option key={value} value={value}>{t(DOCUMENT_MODES[value].label)}</option>)}
         </select>
         {canHideSource ? <div className="view-mode-switch" role="group" aria-label={t('Editor layout')}>
           <button className={`view-mode-trigger ${!showVisualSource ? 'is-active' : ''}`} type="button" onClick={() => { if (showVisualSource) toggleSource() }} aria-pressed={!showVisualSource} aria-label={t('Write')} title={t('Single-page editing')}><FileText size={15} aria-hidden="true" /><span>{t('Write')}</span></button>
           <button className={`view-mode-trigger ${showVisualSource ? 'is-active' : ''}`} type="button" onClick={() => { if (!showVisualSource) toggleSource() }} aria-pressed={showVisualSource} aria-label={t('Split')} title={t('Split editing')}><PanelsTopLeft size={15} aria-hidden="true" /><span>{t('Split')}</span></button>
         </div> : <span className="toolbar-spacer" />}
+        <button type="button" className="toolbar-button templates-trigger" aria-label={t('Templates')} title={t('Templates')} onClick={() => setTemplatesOpen(true)}><LayoutTemplate size={17} aria-hidden="true" /><span>{t('Templates')}</span></button>
         <div className="preview-tools" inert={documentBusy}>
             {visualEditing ? <button className="toolbar-button" type="button" aria-label={t('Add content')} title={t('Add content')} onClick={() => previewRef.current?.addBlock(writingPaneRef.current === 'source' ? editorRef.current?.cursorPosition() : undefined)}><Plus size={17} aria-hidden="true" /></button> : null}
             {visualEditing ? <div className="markdown-edit-controls">
@@ -1007,15 +1211,15 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           </div>
       </nav>
 
-      <div className="mobile-view-tabs" role="tablist" aria-label={t('Editor and preview')} onKeyDown={(event) => {
+      <div className="mobile-view-tabs" role="tablist" aria-label={t(canHideSource ? 'Source and writing' : 'Editor and preview')} onKeyDown={(event) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
         const next = event.key === 'Home' ? 'editor' : event.key === 'End' ? 'preview' : mobileView === 'editor' ? 'preview' : 'editor'
         setMobileView(next)
         document.getElementById(`mobile-tab-${next}`)?.focus()
       }}>
-        <button type="button" role="tab" id="mobile-tab-editor" aria-controls="workspace-editor" tabIndex={mobileView === 'editor' ? 0 : -1} aria-selected={mobileView === 'editor'} className={mobileView === 'editor' ? 'is-active' : ''} onClick={() => setMobileView('editor')}><FileText size={15} />{t('Editor')}</button>
-        <button type="button" role="tab" id="mobile-tab-preview" aria-controls="workspace-preview" tabIndex={mobileView === 'preview' ? 0 : -1} aria-selected={mobileView === 'preview'} className={mobileView === 'preview' ? 'is-active' : ''} onClick={() => setMobileView('preview')}><Eye size={15} />{t('Preview')}</button>
+        <button type="button" role="tab" id="mobile-tab-editor" aria-controls="workspace-editor" tabIndex={mobileView === 'editor' ? 0 : -1} aria-selected={mobileView === 'editor'} className={mobileView === 'editor' ? 'is-active' : ''} onClick={() => setMobileView('editor')}><FileText size={15} />{t(canHideSource ? 'Source' : 'Editor')}</button>
+        <button type="button" role="tab" id="mobile-tab-preview" aria-controls="workspace-preview" tabIndex={mobileView === 'preview' ? 0 : -1} aria-selected={mobileView === 'preview'} className={mobileView === 'preview' ? 'is-active' : ''} onClick={() => setMobileView('preview')}><Eye size={15} />{t(canHideSource ? 'Write' : 'Preview')}</button>
       </div>
 
       <section
@@ -1060,7 +1264,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           if ((event.target as Element).closest('.markdown-body, .markdown-block-controls')) writingPaneRef.current = 'preview'
         }}>
           <header className="pane-header preview-header"><div className="pane-title"><Eye size={16} aria-hidden="true" />{t('Preview')}</div></header>
-          {mode === 'html' ? <HtmlPreview key={documentId} value={markdown} onChange={changeVisualHtml} onSave={() => void saveDocument()} onOpenFile={(file) => void loadFile(file)} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} /> : <PreviewPane key={documentId} ref={previewRef} mode={mode} markdown={visualEditing ? markdown : deferredMarkdown} theme={theme} markdownFontSize={previewTypography.markdownFontSize} mermaidFontSize={previewTypography.mermaidFontSize} assetVersion={assetVersion} onScrollLine={handlePreviewScroll} onLayout={handlePreviewLayout} onSourceLine={jumpToLine} onEditTable={editPreviewTable} onResizeTable={resizePreviewTable} editing={visualEditing} onVisualChange={changeVisualMarkdown} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} />}
+          {mode === 'html' ? <HtmlPreview key={documentId} ref={htmlPreviewRef} value={markdown} onTemplates={() => setTemplatesOpen(true)} onFollowLink={openLinkedDocument} onEscape={() => setFocusMode(false)} onChange={changeVisualHtml} onSave={() => void saveDocument()} onOpenFile={(file) => void loadFile(file)} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} /> : <PreviewPane key={documentId} ref={previewRef} mode={mode} markdown={visualEditing ? markdown : deferredMarkdown} theme={theme} markdownFontSize={previewTypography.markdownFontSize} mermaidFontSize={previewTypography.mermaidFontSize} assetVersion={assetVersion} onScrollLine={handlePreviewScroll} onLayout={handlePreviewLayout} onSourceLine={jumpToLine} onEditTable={editPreviewTable} onResizeTable={resizePreviewTable} editing={visualEditing} onVisualChange={changeVisualMarkdown} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} />}
         </section>
 
         {dragActive ? <div className="drop-target" aria-hidden="true"><Paperclip size={34} /><strong>{t('Drop to open or insert files')}</strong><span>{t('Markdown, text, Mermaid, Word (.docx), HTML, project ZIP, and media')}</span></div> : null}
@@ -1076,11 +1280,12 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           {linkedFile ? <span className={`file-save-status ${fileDirty ? 'status-warn' : 'status-ok'}`} role="status" title={`${linkedFile.handle.name} · ${fileSaveLabel}`}><Save size={14} aria-hidden="true" /><span className="file-save-status__name">{linkedFile.handle.name}</span><span>{fileSaveLabel}</span></span> : null}
           <span className={`save-status ${saveWarning ? 'status-warn' : persistenceStatus === 'saved' ? 'status-ok' : ''}`} role="status" title={saveLabel}>{persistenceStatus === 'saved' ? <CheckCircle2 size={14} aria-hidden="true" /> : saveWarning ? <AlertCircle size={14} aria-hidden="true" /> : <Circle size={12} aria-hidden="true" />}<span>{saveLabel}</span></span>
         </div>
-        <span className="status-line">{t('Line {line} / {total}', { line: Math.round(activeLine), total: totalLines })}</span>
+        {mode !== 'html' && <span className="status-line">{t('Line {line} / {total}', { line: Math.round(activeLine), total: totalLines })}</span>}
 
       </footer>
       {focusMode ? <button className="focus-exit" type="button" onClick={exitFocus}>{t('Esc to exit focus')}</button> : null}
       <CommandPalette open={commandOpen} actions={commandActions.filter((action) => action.id !== 'commands')} onClose={() => setCommandOpen(false)} />
+      {templatesOpen && <TemplatePicker onChoose={template => void createFromTemplate(template)} onClose={() => setTemplatesOpen(false)} />}
       {helpOpen && <ShortcutHelp open onClose={() => setHelpOpen(false)} actions={commandActions} shortcuts={shortcuts} onChange={updateShortcuts} onReset={() => updateShortcuts({ ...DEFAULT_SHORTCUTS })} />}
       {exportPreviewOpen ? <ExportPreview markdown={markdown} mode={mode} theme={theme} title={documentTitle(markdown, name)} style={exportStyle} onStyleChange={setExportStyle} settings={exportSettings} onSettingsChange={setExportSettings} mermaidFontSize={previewTypography.mermaidFontSize} onClose={() => setExportPreviewOpen(false)} /> : null}
       <AssetPanel
@@ -1102,7 +1307,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
             persistence={persistence}
             onClose={() => setRevisionsOpen(false)}
             onRestore={(content, metadata) => {
-              changeMarkdown(content)
+              changeMarkdown(content, true)
               changeMode(normalizeDocumentMode(metadata.mode))
               setDocumentName(typeof metadata.name === 'string' ? metadata.name : null)
               changeImportSummary(readImportSummary(metadata.importSummary))

@@ -1,4 +1,5 @@
 import { translate } from './i18n'
+import { createHtmlModuleResolver, htmlAssetDependencies, referencedHtmlAssetPaths, resolveHtmlAssetPath, resolveHtmlResourcePath, rewriteCssUrls, rewriteHtmlUrls, rewriteJavaScriptUrls } from './htmlAssets'
 import { DOCUMENT_MODES, normalizeDocumentMode } from './documentMode'
 import type { DocumentMode } from './types'
 import type { ImportSummary } from './importSummary'
@@ -13,6 +14,7 @@ import {
   putAssets,
   usesSharedWorkspace,
   type AssetKind,
+  type DraftMetadata,
   type StoredAsset,
 } from './storage'
 
@@ -33,6 +35,7 @@ const VIDEO_EXTENSIONS = new Set(['m4v', 'mov', 'mp4', 'ogv', 'webm'])
 const AUDIO_EXTENSIONS = new Set(['aac', 'flac', 'm4a', 'mp3', 'oga', 'ogg', 'wav', 'webm'])
 
 interface ProjectManifest {
+  metadata?: DraftMetadata
   mode?: DocumentMode
   version: 1
   document: string
@@ -47,6 +50,7 @@ interface ProjectManifest {
 }
 
 export interface ProjectArchive {
+  metadata: DraftMetadata
   mode: DocumentMode
   markdown: string
   documentName: string
@@ -70,6 +74,15 @@ function mimeTypeFromName(name: string): string {
     aac: 'audio/aac',
     avif: 'image/avif',
     bmp: 'image/bmp',
+    css: 'text/css',
+    js: 'text/javascript',
+    mjs: 'text/javascript',
+    json: 'application/json',
+    html: 'text/html',
+    htm: 'text/html',
+    woff: 'font/woff',
+    woff2: 'font/woff2',
+    ttf: 'font/ttf',
     flac: 'audio/flac',
     gif: 'image/gif',
     jpeg: 'image/jpeg',
@@ -259,7 +272,10 @@ export function referencedAssetPaths(markdown: string): Set<string> {
 export async function assetUsedElsewhere(path: string, currentDocumentId: string): Promise<boolean> {
   const [drafts, revisions] = await Promise.all([listWorkspaceDrafts(), listWorkspaceRevisions()])
   return [...drafts.filter((draft) => draft.id !== currentDocumentId), ...revisions]
-    .some((record) => normalizeDocumentMode(record.metadata.mode) === 'markdown' && referencedAssetPaths(record.content).has(path))
+    .some((record) => {
+      const mode = normalizeDocumentMode(record.metadata.mode)
+      return (mode === 'markdown' ? referencedAssetPaths(record.content) : mode === 'html' ? referencedHtmlAssetPaths(record.content) : new Set<string>()).has(path)
+    })
 }
 
 function requireReferencedAssets(paths: Iterable<string>, assets: ReadonlyMap<string, StoredAsset>): void {
@@ -367,8 +383,12 @@ export async function inlineLocalImagesForExport(markdown: string): Promise<stri
   return result
 }
 
-export async function createProjectArchive(markdown: string, title: string, assets: readonly StoredAsset[], mode: DocumentMode = 'markdown', scope: ProjectArchiveScope = 'all'): Promise<Blob> {
-  const paths = mode === 'markdown' ? referencedAssetPaths(markdown) : new Set<string>()
+export async function createProjectArchive(markdown: string, title: string, assets: readonly StoredAsset[], mode: DocumentMode = 'markdown', scope: ProjectArchiveScope = 'all', metadata: DraftMetadata = {}): Promise<Blob> {
+  const paths = mode === 'markdown' ? referencedAssetPaths(markdown) : mode === 'html' ? await htmlAssetDependencies(markdown, assets) : new Set<string>()
+  if (mode === 'html') markdown = rewriteHtmlUrls(markdown, (url) => {
+    const path = resolveHtmlAssetPath(url)
+    return path ? assetMarkdownUrl(path) + (url.match(/[?#].*$/)?.[0] ?? '') : url
+  })
   const available = new Map(assets.map((asset) => [asset.path, asset]))
   if (scope === 'document') requireReferencedAssets(paths, available)
   const missingAssets = [...paths].filter((path) => !available.has(path))
@@ -378,11 +398,23 @@ export async function createProjectArchive(markdown: string, title: string, asse
   if (assets.length + 2 > MAX_PROJECT_ENTRIES) throw new Error(translate('Archive contents exceed the import limits'))
   const [fflate, assetEntries] = await Promise.all([
     import('fflate'),
-    Promise.all(assets.map(async (asset) => [asset.path, new Uint8Array(await asset.blob.arrayBuffer())] as const)),
+    Promise.all(assets.map(async (asset) => {
+      if (mode === 'html' && (/\.css$/i.test(asset.path) || asset.type === 'text/css')) {
+        const directory = asset.path.slice(0, asset.path.lastIndexOf('/') + 1)
+        const prefix = '../'.repeat(directory.split('/').filter(Boolean).length)
+        const css = rewriteCssUrls(await asset.blob.text(), (url) => {
+          const path = resolveHtmlAssetPath(url, directory)
+          return path ? prefix + assetMarkdownUrl(path).slice(2) + (url.match(/[?#].*$/)?.[0] ?? '') : url
+        })
+        return [asset.path, new TextEncoder().encode(css)] as const
+      }
+      return [asset.path, new Uint8Array(await asset.blob.arrayBuffer())] as const
+    })),
   ])
-  const documentName = `${safeFilename(title).replace(/\.(?:md|markdown|txt|mmd|mermaid|html|htm)$/i, '') || 'markword-document'}.${DOCUMENT_MODES[mode].extension}`
+  const documentName = mode === 'html' ? 'index.html' : `${safeFilename(title).replace(/\.(?:md|markdown|txt|mmd|mermaid|html|htm)$/i, '') || 'markword-document'}.${DOCUMENT_MODES[mode].extension}`
   const manifest: ProjectManifest = {
     mode,
+    metadata: { ...metadata },
     version: 1,
     document: documentName,
     createdAt: new Date().toISOString(),
@@ -453,17 +485,20 @@ export function remapAssetPaths(markdown: string, replacements: ReadonlyMap<stri
   return markdown
 }
 
-export async function importProjectArchive(file: File): Promise<ProjectArchive> {
+export async function readProjectArchiveEntries(file: File): Promise<Record<string, Uint8Array>> {
   if (file.size > MAX_PROJECT_ARCHIVE_BYTES) throw new Error(translate('Project archive is larger than 512 MB'))
-  const [fflate, archive] = await Promise.all([
-    import('fflate'),
-    file.arrayBuffer(),
-  ])
-  const unpacked = await unzipBounded(new Uint8Array(archive), {
+  return unzipBounded(new Uint8Array(await file.arrayBuffer()), {
     maxTotalBytes: MAX_PROJECT_UNPACKED_BYTES,
     maxEntryBytes: MAX_LOCAL_ASSET_BYTES,
     maxEntries: MAX_PROJECT_ENTRIES,
   })
+}
+
+export async function importProjectArchive(file: File, archiveEntries?: Readonly<Record<string, Uint8Array>>): Promise<ProjectArchive> {
+  const [fflate, unpacked] = await Promise.all([
+    import('fflate'),
+    archiveEntries ?? readProjectArchiveEntries(file),
+  ])
   const files: Record<string, Uint8Array> = Object.create(null)
   for (const [rawName, bytes] of Object.entries(unpacked)) {
     const name = resolveArchivePath(rawName)
@@ -511,6 +546,7 @@ export async function importProjectArchive(file: File): Promise<ProjectArchive> 
   }))
   const now = Date.now()
   const importedPaths = new Set<string>()
+  const originalHtmlAssets: Array<Pick<StoredAsset, 'path' | 'type' | 'blob'>> = []
   const importedAssets = Object.entries(entries).flatMap(([rawPath, bytes], index): StoredAsset[] => {
     if (rawPath === documentName || rawPath === PROJECT_MANIFEST) return []
     const originalPath = manifest ? normalizeAssetPath(rawPath) : rawPath
@@ -527,6 +563,7 @@ export async function importProjectArchive(file: File): Promise<ProjectArchive> 
     const kind = metadata?.kind && ['image', 'video', 'audio', 'file'].includes(metadata.kind)
       ? metadata.kind
       : assetKind(type, name)
+    originalHtmlAssets.push({ path: originalPath, type, blob: new Blob([bytes], { type }) })
     return [{
       id: createId(),
       path,
@@ -545,24 +582,109 @@ export async function importProjectArchive(file: File): Promise<ProjectArchive> 
   let embeddedAssets: StoredAsset[] = []
   const documentDirectory = documentName.slice(0, documentName.lastIndexOf('/') + 1)
   if (!manifest && /\.html?$/i.test(documentName)) {
-    const { importHtmlDocument } = await import('./htmlImport')
-    const converted = await importHtmlDocument(new File([entries[documentName]], documentName, { type: 'text/html' }), {
-      hasAsset: (url) => {
-        const path = resolveArchiveUrl(url, documentDirectory)
-        return path !== null && replacements.has(path)
-      },
-      reservedPaths,
+    const html = new DOMParser().parseFromString(markdown, 'text/html')
+    if (html.querySelector('script#markword-source[type="application/json"]')) {
+      const { importHtmlDocument } = await import('./htmlImport')
+      const converted = await importHtmlDocument(new File([entries[documentName]], documentName, { type: 'text/html' }), {
+        hasAsset: (url) => {
+          const path = resolveArchiveUrl(url, documentDirectory)
+          return path !== null && replacements.has(path)
+        },
+        reservedPaths,
+      })
+      markdown = converted.markdown
+      mode = converted.mode
+      embeddedAssets = converted.assets
+      importSummary = { fileName: documentName, restoredSource: converted.restoredSource, warnings: converted.warnings }
+    } else mode = 'html'
+  }
+  if (mode === 'html') {
+    const missing = new Set<string>()
+    const externalScripts = new Set<string>()
+    const resolveModule = createHtmlModuleResolver(markdown, documentDirectory)
+    const available = new Map(originalHtmlAssets.map((asset) => [asset.path, asset]))
+    const visitedPages = new Set<string>()
+    const moduleResolvers = new Map<string, ReturnType<typeof createHtmlModuleResolver>>()
+    const discoverPage = async (html: string, directory: string) => {
+      const resolver = createHtmlModuleResolver(html, directory)
+      const pending = new Set<string>()
+      const discover = (url: string, base: string) => {
+        const path = resolveHtmlResourcePath(url, base)
+        if (!path || path === documentName || url.endsWith('/')) return url
+        if (!available.has(path)) missing.add(path)
+        else pending.add(path)
+        return url
+      }
+      const discoverModule = (url: string, base: string) => {
+        const resolved = resolver(url, base)
+        if (/^(?:https?:)?\/\//i.test(resolved)) externalScripts.add(resolved)
+        return discover(resolved, base)
+      }
+      for (const script of new DOMParser().parseFromString(html, 'text/html').querySelectorAll<HTMLScriptElement>('script[src]')) {
+        const url = script.getAttribute('src') ?? ''
+        if (/^(?:https?:)?\/\//i.test(url)) externalScripts.add(url)
+      }
+      rewriteHtmlUrls(html, (url, kind) => kind === 'module' ? discoverModule(url, directory) : discover(url, directory))
+      for (const path of pending) {
+        const asset = available.get(path)!
+        const base = path.slice(0, path.lastIndexOf('/') + 1)
+        if (/\.css$/i.test(path) || asset.type === 'text/css') rewriteCssUrls(await asset.blob.text(), (url) => discover(url, base))
+        else if (/\.(?:m?js)$/i.test(path) || /(?:java|ecma)script/.test(asset.type)) {
+          if (!moduleResolvers.has(path)) moduleResolvers.set(path, resolver)
+          rewriteJavaScriptUrls(await asset.blob.text(), (url) => discoverModule(url, base))
+        } else if ((/\.html?$/i.test(path) || asset.type === 'text/html') && !visitedPages.has(path)) {
+          visitedPages.add(path)
+          await discoverPage(await asset.blob.text(), base)
+        }
+      }
+    }
+    await discoverPage(markdown, documentDirectory)
+    const warnings = missing.size ? [{
+      message: '{count} local resources are missing from this ZIP. Add the listed files to restore them.',
+      count: missing.size,
+      details: [...missing].slice(0, 20),
+    }] : []
+    if (externalScripts.size) warnings.push({
+      message: 'This ZIP uses external scripts. Include local copies to run them in the isolated preview.',
+      count: externalScripts.size,
+      details: [...externalScripts].slice(0, 20),
     })
-    markdown = converted.markdown
-    mode = converted.mode
-    embeddedAssets = converted.assets
-    importSummary = { fileName: documentName, restoredSource: converted.restoredSource, warnings: converted.warnings }
+    importSummary = { fileName: documentName, preservedHtml: true, restoredSource: false, warnings }
+    const relative = (path: string, base: string) => {
+      const target = path.split('/')
+      const from = base.split('/').filter(Boolean)
+      while (from.length && target.length && from[0] === target[0]) { from.shift(); target.shift() }
+      return (from.length ? '../'.repeat(from.length) : './') + target.map(strictEncodeURIComponent).join('/')
+    }
+    const remap = (url: string, base: string, outputBase = '') => {
+      const original = resolveHtmlResourcePath(url, base)
+      const replacement = original === documentName ? 'index.html' : original && (replacements.get(original) ?? (available.has(original) ? original : null))
+      return replacement ? relative(replacement, outputBase) + (url.match(/[?#].*$/)?.[0] ?? '') : url
+    }
+    markdown = rewriteHtmlUrls(markdown, (url, kind) => remap(kind === 'module' ? resolveModule(url, documentDirectory) : url, documentDirectory))
+    for (let index = 0; index < importedAssets.length; index += 1) {
+      const original = originalHtmlAssets[index]
+      const asset = importedAssets[index]
+      const oldBase = original.path.slice(0, original.path.lastIndexOf('/') + 1)
+      const newBase = asset.path.slice(0, asset.path.lastIndexOf('/') + 1)
+      const html = /\.html?$/i.test(original.path) || original.type === 'text/html'
+      const rewrite = html ? rewriteHtmlUrls : /\.css$/i.test(original.path) || original.type === 'text/css' ? rewriteCssUrls
+        : /\.(?:m?js)$/i.test(original.path) || /(?:java|ecma)script/.test(original.type) ? rewriteJavaScriptUrls : null
+      if (!rewrite) continue
+      const source = await original.blob.text()
+      const resolver = html ? createHtmlModuleResolver(source, oldBase) : moduleResolvers.get(original.path) ?? resolveModule
+      const text = rewrite(source, (url, kind?: string) => remap(rewrite === rewriteJavaScriptUrls || kind === 'module' ? resolver(url, oldBase) : url, oldBase, newBase))
+      asset.blob = new Blob([text], { type: asset.type })
+      asset.size = asset.blob.size
+    }
   }
   if (replacements.size && mode === 'markdown') {
     markdown = remapAssetPaths(markdown, replacements, manifest ? undefined : documentDirectory)
   }
   await putAssets(importedAssets)
-  return { markdown, mode, documentName, assets: [...importedAssets, ...embeddedAssets], importSummary }
+  const metadata: DraftMetadata = manifest?.metadata && typeof manifest.metadata === 'object' && !Array.isArray(manifest.metadata)
+    ? Object.fromEntries(Object.entries(manifest.metadata).filter(([, value]) => value === null || ['string', 'number', 'boolean'].includes(typeof value))) : {}
+  return { markdown, mode, metadata, documentName, assets: [...importedAssets, ...embeddedAssets], importSummary }
 }
 
 export async function requestPersistentStorage(): Promise<boolean> {

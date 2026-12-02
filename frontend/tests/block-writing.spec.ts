@@ -90,7 +90,7 @@ test('mobile can append and choose a block without opening the source', async ({
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/')
   await page.locator('.cm-content').fill('# Mobile\n')
-  await page.getByRole('tab', { name: 'Preview', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   await page.locator('.markdown-append').getByRole('button', { name: 'Add content' }).click()
   await slash(page, 'Bulleted list')
   await active(page).fill('Mobile entry')

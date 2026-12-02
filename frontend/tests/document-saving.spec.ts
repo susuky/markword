@@ -4,7 +4,13 @@ import { type Page } from '@playwright/test'
 const library = (page: Page) => page.locator('#workspace-documents')
 const source = (page: Page) => page.locator('.editor-host .cm-line').allTextContents().then((lines) => lines.join('\n'))
 
-test('two tabs saving identical edits synchronize versions and can keep writing', async ({ page, context }) => {
+async function insert(page: Page, text: string, position: 'start' | 'end' = 'end') {
+  await page.locator('.cm-content').focus()
+  await page.keyboard.press(position === 'start' ? 'Control+Home' : 'Control+End')
+  await page.keyboard.insertText(text)
+}
+
+test('a synchronized tab can save identical content and continue without duplicating text', async ({ page, context }) => {
   await page.goto('/')
   await page.locator('.cm-content').fill('# Shared note')
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
@@ -14,6 +20,7 @@ test('two tabs saving identical edits synchronize versions and can keep writing'
   const identical = '# Shared note\n\nThe same edit in both tabs.'
   await page.locator('.cm-content').fill(identical)
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  await expect.poll(() => source(other)).toBe(identical)
   await other.locator('.cm-content').fill(identical)
   await expect(other.locator('.save-status')).toHaveText('Saved locally')
   await other.locator('.cm-content').fill(identical + '\n\nA later edit.')
@@ -105,7 +112,7 @@ test('retrying a document list conflict uses the refreshed document version', as
 })
 
 for (const mobile of [false, true]) {
-  test(`a conflicting draft can be saved as a separate copy on ${mobile ? 'mobile' : 'desktop'}`, async ({ page, context }) => {
+  test(`shared edits remain in one document on ${mobile ? 'mobile' : 'desktop'}`, async ({ page, context, request }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     if (mobile) {
@@ -113,46 +120,42 @@ for (const mobile of [false, true]) {
       await page.addInitScript(() => localStorage.setItem('markword.preference.locale', 'zh-TW'))
     }
     await page.goto('/')
-    await page.locator('.cm-content').fill('# Shared original')
+    const original = '# Shared original'
+    await page.locator('.cm-content').fill(original)
     await expect(page.locator('.save-status')).toHaveText(mobile ? '已儲存在本機' : 'Saved locally')
-    await page.evaluate(async () => {
-      const module = '/src/storage.ts'
-      const storage = await import(/* @vite-ignore */ module)
-      const draft = await storage.getCurrentDraft()
-      await storage.saveCurrentDraft(draft.content, { ...draft.metadata, retainedSetting: true }, draft.version)
+    const draft = await (await request.get('/api/workspace/drafts/current')).json()
+    const updated = await request.post('/api/workspace/drafts/current', {
+      data: { content: draft.content, metadata: { ...draft.metadata, retainedSetting: true }, expectedVersion: draft.version },
     })
+    expect(updated.ok()).toBe(true)
     await page.reload()
     await expect(page.locator('.save-status')).toHaveText(mobile ? '已儲存在本機' : 'Saved locally')
     const other = await context.newPage()
+    other.on('pageerror', (error) => errors.push(error.message))
     await other.goto('/')
     await expect(other.locator('.save-status')).toHaveText(mobile ? '已儲存在本機' : 'Saved locally')
-    await other.locator('.cm-content').fill('# Other tab saved this')
-    await expect(other.locator('.save-status')).toHaveText(mobile ? '已儲存在本機' : 'Saved locally')
-    const local = '# My current edits\n\nKeep this separate copy.'
-    await page.locator('.cm-content').fill(local)
-    await expect(page.locator('.save-status')).toContainText(mobile ? '其他分頁已更新' : 'Changed elsewhere')
-    await page.locator('.activity-rail').getByRole('button', { name: mobile ? '文件' : 'Documents', exact: true }).click()
-    await expect(library(page).getByRole('alert')).toContainText(mobile ? '其他分頁' : 'Another tab')
-    await page.screenshot({ path: `/tmp/markword-save-conflict-${mobile ? 'mobile' : 'desktop'}.png` })
-    await library(page).getByRole('button', { name: mobile ? '另存副本' : 'Save a copy', exact: true }).click()
-    await expect(library(page)).toBeVisible()
-    await library(page).getByRole('button', { name: mobile ? '關閉文件清單' : 'Close documents', exact: true }).click()
-    await expect(page.locator('.document-heading')).toContainText(mobile ? 'My current edits 的複本' : 'Copy of My current edits')
+    const local = 'Local introduction.\n\n'
+    const remote = '\n\nThe other tab added this.'
+    await Promise.all([insert(page, local, 'start'), insert(other, remote)])
+    await page.locator('.save-trigger').click()
+    const merged = local + original + remote
+    await expect.poll(() => source(page)).toBe(merged)
+    await expect.poll(() => source(other)).toBe(merged)
     await expect(page.locator('.save-status')).toHaveText(mobile ? '已儲存在本機' : 'Saved locally')
-    await page.reload()
-    await expect.poll(() => source(page)).toBe(local)
-    const stored = await page.evaluate(async () => {
-      const module = '/src/storage.ts'
-      const storage = await import(/* @vite-ignore */ module)
-      const drafts = await storage.listWorkspaceDrafts()
-      return drafts.map((draft: { content: string; metadata: Record<string, unknown> }) => ({ content: draft.content, retainedSetting: draft.metadata.retainedSetting }))
-    })
-    expect(stored).toEqual(expect.arrayContaining([
-      { content: local, retainedSetting: true },
-      { content: '# Other tab saved this', retainedSetting: true },
-    ]))
+    await page.locator('.activity-rail').getByRole('button', { name: mobile ? '文件' : 'Documents', exact: true }).click()
+    await expect(library(page)).toBeVisible()
+    await expect(library(page).getByRole('alert')).toHaveCount(0)
+    await expect(library(page).locator('.document-list__open')).toHaveCount(1)
+    await library(page).getByRole('button', { name: mobile ? '關閉文件清單' : 'Close documents', exact: true }).click()
+    await expect(page.locator('.document-heading')).toContainText('Shared original')
+    await expect(page.locator('.save-status')).toHaveText(mobile ? '已儲存在本機' : 'Saved locally')
+    await Promise.all([page.reload(), other.reload()])
+    await expect.poll(() => source(page)).toBe(merged)
+    await expect.poll(() => source(other)).toBe(merged)
+    const drafts = await (await request.get('/api/workspace/drafts')).json()
+    expect(drafts).toEqual([expect.objectContaining({ content: merged, metadata: expect.objectContaining({ retainedSetting: true }) })])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     expect(errors).toEqual([])
-    await page.screenshot({ path: `/tmp/markword-saved-copy-${mobile ? 'mobile' : 'desktop'}.png` })
+    await page.screenshot({ path: testInfo.outputPath(`shared-save-${mobile ? 'mobile' : 'desktop'}.png`) })
   })
 }

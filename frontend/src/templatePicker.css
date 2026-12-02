@@ -1,0 +1,30 @@
+.productivity-overlay.template-picker-overlay { display: grid; place-items: center; padding: 24px; }
+.template-picker { width: min(840px,100%); max-height: calc(100dvh - 48px); overflow: auto; margin: auto; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 20px 80px #0003; }
+.template-picker > header { padding: 18px 24px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); }
+.template-picker h2 { font-size: 18px; margin: 0; }
+.template-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; padding: 24px; }
+.template-card { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.template-card:hover { border-color: #167469; background: var(--surface-alt,#f5f7f6); }
+.template-card:focus-visible { outline: 2px solid #167469; outline-offset: 2px; }
+.template-card-title { display: flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 600; padding-top: 2px; }
+.template-card-title svg { color: #167469; flex: none; }
+.template-card-description { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.template-thumbnail { height: 136px; padding: 18px 16px 12px; border: 1px solid #dde5e1; border-radius: 5px; background: #fff; overflow: hidden; }
+.template-thumbnail-title { width: 55%; height: 6px; border-radius: 2px; background: #456b5f; }
+.template-thumbnail-rule { margin: 10px 0 13px; height: 3px; width: 38%; background: #d9e4df; }
+.template-thumbnail-layout { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
+.template-thumbnail-layout > div { display: flex; flex-direction: column; gap: 8px; }
+.template-thumbnail-layout i { display: block; height: 3px; width: 100%; border-radius: 1px; background: #d9e4df; }
+.template-thumbnail-layout i:nth-child(2) { width: 78%; }.template-thumbnail-layout i:nth-child(4) { width: 88%; }
+.template-thumbnail-layout > div:first-child { border-right: 1px solid #dde5e1; padding-right: 10px; }
+.template-thumbnail-summary { margin-top: 13px; height: 15px; border-radius: 2px; background: #eeeee2; }
+.template-thumbnail--comparison .template-thumbnail-layout, .template-thumbnail--study-plan .template-thumbnail-layout { grid-template-columns: 1fr 1fr; gap: 0; border: 1px solid #dde5e1; }
+.template-thumbnail--comparison .template-thumbnail-layout > div, .template-thumbnail--study-plan .template-thumbnail-layout > div { gap: 0; padding: 0; }
+.template-thumbnail--comparison .template-thumbnail-layout i, .template-thumbnail--study-plan .template-thumbnail-layout i { height: 13px; width: 100%; border-bottom: 1px solid #dde5e1; background: transparent; }
+.template-thumbnail--comparison .template-thumbnail-layout i:first-child, .template-thumbnail--study-plan .template-thumbnail-layout i:first-child { background: #e8f0eb; }
+.template-thumbnail--reading-notes .template-thumbnail-layout, .template-thumbnail--essay-plan .template-thumbnail-layout { grid-template-columns: 1fr; gap: 10px; }
+.template-thumbnail--reading-notes .template-thumbnail-layout > div:first-child, .template-thumbnail--essay-plan .template-thumbnail-layout > div:first-child { border-right: 0; }
+.template-thumbnail--reading-notes .template-thumbnail-layout > div:last-child, .template-thumbnail--essay-plan .template-thumbnail-layout > div:last-child { border-left: 3px solid #b9cbbf; padding-left: 8px; gap: 6px; }
+.template-thumbnail--reading-notes .template-thumbnail-layout > div:last-child i:nth-child(n+3), .template-thumbnail--essay-plan .template-thumbnail-layout > div:last-child i:nth-child(n+3) { display: none; }
+@media(max-width:720px) { .template-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:16px;gap:12px}.productivity-overlay.template-picker-overlay{padding:10px}.template-picker{max-height:calc(100dvh - 20px)}.template-picker>header{padding:14px 16px}.template-card{padding:9px}.template-thumbnail{height:112px;padding:14px 10px 8px}.template-card-title{font-size:14px}.template-card-description{font-size:12px} }
+@media(max-width:360px) { .template-grid{grid-template-columns:1fr}.template-thumbnail{height:110px} }

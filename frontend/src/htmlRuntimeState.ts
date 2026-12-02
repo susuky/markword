@@ -1,0 +1,227 @@
+import DOMPurify from 'dompurify'
+import { getHtmlBlockId } from './htmlBlocks'
+import type { HtmlRenderSnapshot } from './htmlRuntime'
+
+const SOURCE_ATTRIBUTE = 'data-markword-source-id'
+const STATE_ATTRIBUTE = 'data-markword-saved-state'
+const RESTORE_ATTRIBUTE = 'data-markword-restore-state'
+const KEY_ATTRIBUTE = 'data-markword-saved-key'
+const CONTROL = 'input:not([type=file]):not([type=password]), textarea, select'
+
+type SavedState = {
+  tag: string
+  id?: string
+  key?: string
+  source?: string
+  control?: number
+  name?: string
+  value?: string
+  checked?: boolean
+  selected?: { value: string; text: string; occurrence: number }[]
+  text?: string
+  html?: string
+}
+
+function serialize(document: Document) {
+  return Array.from(document.childNodes, node => node.nodeType === Node.ELEMENT_NODE
+    ? (node as Element).outerHTML : new XMLSerializer().serializeToString(node)).join('\n')
+}
+
+function readState(element: Element, target: SavedState): SavedState {
+  if (target.html !== undefined) return { ...target, html: element.innerHTML }
+  if (element.tagName === 'SELECT') {
+    const occurrences = new Map<string, number>()
+    const selected = Array.from((element as HTMLSelectElement).options).flatMap(option => {
+      const key = JSON.stringify([option.value, option.textContent])
+      const occurrence = occurrences.get(key) ?? 0
+      occurrences.set(key, occurrence + 1)
+      return option.selected ? [{ value: option.value, text: option.textContent ?? '', occurrence }] : []
+    })
+    selected.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    return { ...target, selected }
+  }
+  if (element.tagName === 'TEXTAREA') return { ...target, value: (element as HTMLTextAreaElement).value }
+  if (element.tagName === 'INPUT') {
+    const input = element as HTMLInputElement
+    return input.type === 'checkbox' || input.type === 'radio'
+      ? { ...target, checked: input.checked } : { ...target, value: input.value }
+  }
+  return { ...target, text: element.textContent ?? '' }
+}
+
+// This function is serialized into the exported document. Keep it standalone.
+function restoreSavedState() {
+  const node = document.querySelector('script[data-markword-saved-state]')
+  if (!node) return
+  const states: SavedState[] = JSON.parse(node.textContent ?? '[]')
+  const restore = () => {
+    const controls = Array.from(document.querySelectorAll('input:not([type=file]):not([type=password]), textarea, select'))
+    for (const state of states) {
+      let element: Element | null | undefined = state.key ? document.querySelector('[data-markword-saved-key="' + CSS.escape(state.key) + '"]') : state.id ? document.getElementById(state.id) : null
+      if (state.key && !element) continue
+      if (!element && state.source !== undefined) {
+        element = document.body
+        for (const index of state.source.split('.').filter(Boolean)) element = element?.children[Number(index)]
+      }
+      if (!element && state.control !== undefined) element = controls[state.control]
+      if (!element || element.tagName !== state.tag || (state.name && element.getAttribute('name') !== state.name)) continue
+      if (state.tag === 'INPUT' || state.tag === 'TEXTAREA') {
+        const input = element as HTMLInputElement
+        if (input.type === 'file' || input.type === 'password') continue
+        if (state.checked !== undefined) input.checked = state.checked
+        if (state.value !== undefined) input.value = state.value
+      } else if (state.tag === 'SELECT' && state.selected) {
+        const occurrences = new Map<string, number>()
+        for (const option of (element as HTMLSelectElement).options) {
+          const key = JSON.stringify([option.value, option.textContent])
+          const occurrence = occurrences.get(key) ?? 0
+          occurrences.set(key, occurrence + 1)
+          option.selected = state.selected.some(saved => saved.value === option.value && saved.text === option.textContent && saved.occurrence === occurrence)
+        }
+      } else if (state.html !== undefined && element.hasAttribute('contenteditable')) {
+        const copy = element.cloneNode(true) as Element
+        copy.querySelectorAll<HTMLElement>('*').forEach(child => { if (child.dataset) delete child.dataset.markwordSourceId })
+        if (copy.innerHTML !== state.html) element.innerHTML = state.html
+      } else if (state.text !== undefined && !element.children.length && !element.matches('script,style,noscript,template')) element.textContent = state.text
+    }
+  }
+  if (document.readyState === 'complete') setTimeout(restore, 0)
+  else window.addEventListener('load', () => setTimeout(restore, 0), { once: true })
+}
+
+// A contenteditable host can gain or lose whole paragraphs, unlike an input.
+// Persist its editable markup, not the sandbox's source-binding attributes.
+function editedRegionHtml(live: Element) {
+  const copy = live.cloneNode(true) as Element
+  copy.querySelectorAll('[' + SOURCE_ATTRIBUTE + ']').forEach(child => child.removeAttribute(SOURCE_ATTRIBUTE))
+  return DOMPurify.sanitize(copy.innerHTML, {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ['script', 'style', 'link', 'meta', 'base', 'iframe', 'object', 'embed'],
+    FORBID_ATTR: [SOURCE_ATTRIBUTE],
+  })
+}
+
+function writeStates(document: Document, states: SavedState[]) {
+  let data = document.querySelector<HTMLScriptElement>('script[' + STATE_ATTRIBUTE + ']')
+  if (!data) {
+    data = document.createElement('script')
+    data.type = 'application/json'
+    data.setAttribute(STATE_ATTRIBUTE, '')
+    document.head.append(data)
+  }
+  data.textContent = JSON.stringify(states).replace(/</g, '\\u003c')
+  let restore = document.querySelector<HTMLScriptElement>('script[' + RESTORE_ATTRIBUTE + ']')
+  if (!restore) {
+    restore = document.createElement('script')
+    restore.setAttribute(RESTORE_ATTRIBUTE, '')
+    document.head.append(restore)
+  }
+  restore.textContent = '(' + restoreSavedState.toString() + ')();'
+}
+
+function sourceElement(document: Document, elements: Map<string, Element>, state: SavedState) {
+  if (state.source === undefined) return null
+  const element = state.key ? document.querySelector('[' + KEY_ATTRIBUTE + '="' + CSS.escape(state.key) + '"]') : state.id ? document.getElementById(state.id) : elements.get(state.source)
+  return element?.tagName === state.tag ? element : null
+}
+
+// Source/visual edits update saved defaults, so reopening never revives a value
+// that the user has subsequently changed in the editor.
+export function refreshHtmlRuntimeState(source: string, previous?: string) {
+  if (!source.includes(STATE_ATTRIBUTE)) return source
+  const document = new DOMParser().parseFromString(source, 'text/html')
+  const data = document.querySelector('script[' + STATE_ATTRIBUTE + ']')
+  if (!data) return source
+  let states: SavedState[]
+  try { states = JSON.parse(data.textContent ?? '') } catch { return source }
+  if (!Array.isArray(states)) return source
+  const before = serialize(document)
+  const programs = (html: string) => Array.from(new DOMParser().parseFromString(html, 'text/html').scripts)
+    .filter(script => !script.hasAttribute(STATE_ATTRIBUTE) && !script.hasAttribute(RESTORE_ATTRIBUTE)).map(script => script.outerHTML).join('\n')
+  const programChanged = previous !== undefined && programs(previous) !== programs(source)
+  const elements = new Map([document.body, ...document.body.querySelectorAll('*')].map(element => [getHtmlBlockId(element), element]))
+  states = states.flatMap(state => {
+    if (programChanged && state.text !== undefined) return []
+    if (state.source === undefined) return [state]
+    const element = sourceElement(document, elements, state)
+    return element ? [readState(element, { ...state, source: getHtmlBlockId(element) })] : []
+  })
+  writeStates(document, states)
+  const after = serialize(document)
+  return before === after ? source : after
+}
+
+// Apply state to its authored element. Resolved resources and runtime markup
+// never replace original scripts, styles or source structure.
+export function persistHtmlRuntimeState(source: string, snapshot: HtmlRenderSnapshot) {
+  const original = new DOMParser().parseFromString(source, 'text/html')
+  const rendered = new DOMParser().parseFromString(snapshot.html, 'text/html')
+  const before = serialize(original)
+  const elements = new Map([original.body, ...original.body.querySelectorAll('*')].map(element => [getHtmlBlockId(element), element]))
+  const dynamic = new Set(snapshot.dynamicIds)
+  const editedText = new Set(snapshot.editedTextIds ?? [])
+  const editableRoots: Element[] = []
+  let previousTextKeys = new Set<string>()
+  try {
+    const previous: SavedState[] = JSON.parse(original.querySelector('script[' + STATE_ATTRIBUTE + ']')?.textContent ?? '[]')
+    previousTextKeys = new Set(previous.flatMap(state => state.html !== undefined && state.key ? [state.key] : []))
+  } catch { /* No previous editable-region state. */ }
+  const controls = Array.from(rendered.querySelectorAll(CONTROL))
+  const candidates = new Set([...rendered.querySelectorAll('[' + SOURCE_ATTRIBUTE + ']'), ...controls, ...rendered.querySelectorAll('output')])
+  const states: SavedState[] = []
+  let nextKey = Math.max(0, ...Array.from(original.querySelectorAll('[' + KEY_ATTRIBUTE + ']'), element => Number(element.getAttribute(KEY_ATTRIBUTE)) || 0))
+  const remember = (live: Element, element: Element | undefined, target: SavedState) => {
+    if (element && target.source !== undefined) {
+      target.key = element.getAttribute(KEY_ATTRIBUTE) || String(++nextKey)
+      element.setAttribute(KEY_ATTRIBUTE, target.key)
+    }
+    states.push(readState(live, target))
+  }
+  for (const live of candidates) {
+    if (editableRoots.some(root => root.contains(live))) continue
+    const sourceId = live.getAttribute(SOURCE_ATTRIBUTE)
+    const mapped = sourceId === null ? undefined : elements.get(sourceId)
+    const element = mapped?.tagName === live.tagName ? mapped : undefined
+    const id = live.id && rendered.querySelectorAll('#' + CSS.escape(live.id)).length === 1 ? live.id : undefined
+    const target: SavedState = { tag: live.tagName, ...(id ? { id } : {}), ...(element ? { source: sourceId! } : {}) }
+    if (element && element !== original.body && element.hasAttribute('contenteditable')
+      && element.getAttribute('contenteditable') !== 'false'
+      && (editedText.has(sourceId!) || previousTextKeys.has(element.getAttribute(KEY_ATTRIBUTE) ?? ''))) {
+      if (editedText.has(sourceId!)) element.innerHTML = editedRegionHtml(live)
+      remember(element, element, { ...target, html: element.innerHTML })
+      editableRoots.push(live)
+      continue
+    }
+    if (live.matches(CONTROL)) {
+      const input = live as HTMLInputElement
+      if (live.tagName === 'INPUT' && ['button', 'submit', 'reset', 'image'].includes(input.type)) continue
+      target.control = controls.indexOf(live)
+      if (live.getAttribute('name')) target.name = live.getAttribute('name')!
+      if (element?.tagName === 'SELECT') {
+        const optionIds = new Set(Array.from((element as HTMLSelectElement).options, getHtmlBlockId))
+        if (Array.from((live as HTMLSelectElement).selectedOptions).some(option => !optionIds.has(option.getAttribute(SOURCE_ATTRIBUTE) ?? ''))) delete target.source
+      }
+      remember(live, element, target)
+      if (!element) continue
+      if (element.tagName === 'TEXTAREA') element.textContent = (live as HTMLTextAreaElement).value
+      else if (element.tagName === 'SELECT') {
+        const choices = Array.from((live as HTMLSelectElement).options)
+        // Scripts may reorder choices; source IDs retain option identity.
+        Array.from((element as HTMLSelectElement).options).forEach(option => {
+          const choice = choices.find(item => item.getAttribute(SOURCE_ATTRIBUTE) === getHtmlBlockId(option))
+          if (choice) option.toggleAttribute('selected', choice.selected)
+        })
+      } else if (input.type === 'checkbox' || input.type === 'radio') element.toggleAttribute('checked', input.checked)
+      else element.setAttribute('value', input.value)
+    } else if (((sourceId !== null && dynamic.has(sourceId)) || live.tagName === 'OUTPUT')
+      && !live.closest('script, style, noscript, template, svg, math, textarea, select')
+      && !live.children.length && (!element || !element.children.length)
+      && (element || id)) {
+      remember(live, element, target)
+      if (element) element.textContent = live.textContent
+    }
+  }
+  if (states.length) writeStates(original, states)
+  const after = serialize(original)
+  return before === after ? source : after
+}

@@ -179,8 +179,9 @@ async def serve_frontend(full_path: str):
         return JSONResponse({"detail": "Not Found"}, status_code=404)
 
     if full_path and requested_path.is_file():
-        return FileResponse(requested_path)
-    return FileResponse(index_path)
+        headers = {"Cache-Control": "no-cache"} if requested_path.suffix == ".html" or full_path == "sw.js" else None
+        return FileResponse(requested_path, headers=headers)
+    return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
 
 
 if __name__ == "__main__":

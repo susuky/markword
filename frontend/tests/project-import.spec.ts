@@ -2,6 +2,12 @@ import { expect, test } from './shared-workspace-fixture'
 import { type Download, type Page } from '@playwright/test'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem('markword.preference.show-source', 'true')
+  })
+})
+
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF9sAAAAASUVORK5CYII=', 'base64')
 const source = (page: Page) => page.locator('.editor-host .cm-line').allTextContents().then((lines) => lines.join('\n'))
 const projectFile = (entries: Record<string, Uint8Array>) => ({

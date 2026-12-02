@@ -2,17 +2,18 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-Markword is a browser-based Markdown and HTML editor. Write Markdown directly in an editable preview, add content with a block menu, or keep the source beside your document. HTML documents use the same workspace and document list, with visual layout and embedded-data editing.
+Markword is a browser-based Markdown and HTML editor that opens in visual writing mode. Type directly on the page, start from a note template, or choose split view to work with the source. HTML documents share the same workspace, with text formatting, tables, diagrams, and drag-and-drop page layout.
 
 ![Markword single-page writing workspace](assets/markword-writing.png)
 
 ## Features
 
-- **Single-page writing**: edit text in place, press Enter to keep writing, and use `/` or **Add content** for headings, lists, quotes, code, tables, and dividers.
+- **Single-page writing**: start in **Write**, edit text in place, press Enter to keep writing, and use `/` or **Add content** for headings, lists, quotes, code, tables, and dividers.
 - **Source and preview together**: switch to split editing with synchronized scrolling, a document outline, and search. Both views edit the same document and share undo/redo.
-- **HTML editing**: edit text, blocks, layout, images, and embedded JSON data while preserving the original page source and styles.
+- **HTML editing**: format text, merge and split table cells, drag blocks into columns, resize layouts, and edit embedded JSON data. Five note templates and six diagram types provide ready-to-edit starting points.
 - **Rich content**: editable code blocks with syntax highlighting, task checkboxes, a table editor, Mermaid diagrams, and math.
-- **Import and export**: open Markdown, text, Mermaid, HTML, Word (`.docx`), and project ZIP files. Export Markdown, portable HTML, or project ZIP; the full edition also exports PDF and Word.
+- **Import and export**: open Markdown, text, Mermaid, HTML, Word (`.docx`), and project or workspace ZIP files. Export source, **Portable HTML**, **Project ZIP**, or **All documents ZIP**; the full edition also exports PDF and Word.
+- **Document organization**: search titles and full text with matching snippets; organize documents with folders, tags, favorites, and links between documents.
 - **Quick capture and backups**: the local edition shares documents, revision history, and attachments in one database. Press `Ctrl/Cmd+S` to save immediately, or download a project backup.
 - **Workspace controls**: a collapsible toolbar, eight preview themes, focus mode, word counts, mobile layouts, and English/Traditional Chinese interfaces.
 
@@ -37,9 +38,9 @@ The local service has no sign-in; anyone who can reach port 27860 can read and c
 | Feature | Local full edition | Pages edition |
 | --- | --- | --- |
 | Single-page / split editing, diagrams, and math | Supported | Supported |
-| HTML source, block layout, and data editing | Supported | Supported |
+| HTML formatting, tables, layout, diagrams, and templates | Supported | Supported |
 | Documents, revisions, and attachments | Shared local database | Separate browser storage |
-| Markdown, portable HTML, and project ZIP | Supported | Supported |
+| Source, Portable HTML, Project ZIP, and All documents ZIP | Supported | Supported |
 | Direct PDF / Word export | Supported | Unavailable |
 
 In the Pages edition, download portable HTML and use your browser to print it as PDF. Use the local full edition for direct PDF or Word export. See the [deployment guide](docs/development.md#github-pages-建置) for Pages configuration and publishing.
@@ -48,11 +49,13 @@ In the Pages edition, download portable HTML and use your browser to print it as
 
 ### Markdown: single-page or split editing
 
-The left navigation rail opens documents, the outline, attachments, and revision history. **+** creates a document; language and keyboard shortcuts are at the bottom. On mobile, these actions move to the bottom navigation bar. The document sidebar has search, rename, duplicate, and trash controls.
+The left navigation rail opens documents, the outline, attachments, and revision history. **+** creates a document; language and keyboard shortcuts are at the bottom. On mobile, these actions move to the bottom navigation bar. Search in **Documents** matches titles and readable Markdown or HTML text, shows matching snippets and counts, and works with folder, tag, and favorites filters. Use a document’s **… → Organize** menu to set its folder, tags, and favorite status; **Copy document link** gives you a link to insert in another note. Rename, duplicate, and trash controls are in the same menu.
 
 Click **Open**, drop a document into the workspace, or start writing. HTML files open in the HTML editor with their original layout. Word files convert to Markdown; review the result because complex layouts may change.
 
-The preview is editable by default. Choose **Write** for a single page or **Split** to keep the source alongside it. The shared toolbar holds the document format, preview theme, font size, and **Add content** controls. On mobile, use the **Editor** and **Preview** tabs; the arrow keys, Home, and End also switch tabs. The toolbar button beside **Export** collapses or expands these controls and remembers your choice.
+Generic HTML project ZIPs keep their HTML, scripts, styles, and local resources. **Import summary** names missing files and external scripts blocked by the isolated preview. Switching between Markdown and HTML converts headings, tasks, tables, math, and Mermaid source; converting styled or interactive HTML creates a Markdown copy while keeping the original HTML. Rich-text paste retains font family, size, and line spacing.
+
+The workspace starts in **Write**, with an editable page and the source hidden. Choose **Split** to keep the source alongside it; your view preference is remembered. The shared toolbar holds the document format, preview theme, font size, and **Add content** controls. On mobile, use the **Editor** and **Preview** tabs; the arrow keys, Home, and End also switch tabs. The toolbar button beside **Export** collapses or expands these controls and remembers your choice.
 
 [Desktop split view](assets/markword_preview.png) · [Mobile preview](assets/markword-mobile.png)
 
@@ -81,26 +84,36 @@ Open or drop an `.html`/`.htm` file to create an HTML document in the current wo
 ![HTML source and visual page editing](assets/markword-html-editor.png)
 
 1. **Open a page**: choose an `.html`/`.htm` file, or paste a complete page or fragment into the source pane and select HTML mode.
-2. **Edit the page**: click text or form fields to edit them. Use the page structure to select, reorder, duplicate, or delete blocks. Block settings control layout, spacing, width, alignment, typography, and images. Changes share the source editor’s undo history.
-3. **Save or download**: `Ctrl/Cmd+S` saves the document. Use **Export** to download HTML or a project ZIP.
+2. **Edit the page**: click text or form fields to edit them. Use the text toolbar, table tools, canvas handles, or block settings to change the document. Changes share the source editor’s undo history.
+3. **Save or download**: `Ctrl/Cmd+S` saves the document. Use **Export** to download source HTML, **Portable HTML**, or a **Project ZIP**.
+
+| To… | In the HTML editor… |
+| --- | --- |
+| Format text | Select text for bold, italic, underline, strikethrough, text and highlight colors, or links; choose a heading style and paragraph alignment |
+| Edit tables | Add or delete rows and columns, select cells to merge or split, paste spreadsheet cells, and adjust column width, row height, alignment, and background |
+| Arrange the page | Drag block handles to reorder, nest, or place blocks side by side; drag the resize handle to adjust block width or column proportions |
+| Add a diagram | Choose **Column chart**, **Bar chart**, **Line chart**, **Pie chart**, **Timeline**, or **Flowchart**; edit labels, values, events, and connections in the form |
+
+**Templates** creates a new HTML document from **Class notes**, **Comparison**, **Reading notes**, **Study plan**, or **Essay outline**. Fill in the page directly. Charts also accept two columns pasted from a spreadsheet, and diagrams remain editable after saving and reopening.
 
 The downloaded file retains its original styles and scripts. Inline page scripts render charts and tables in an isolated frame. Use **Data** to edit embedded JSON fields and recalculate the page, or **Interactive preview** to operate its controls. External scripts, API calls, and navigation are blocked.
 
 Use **Create static copy** to turn the current rendered page into a separate editable document, including generated text and tables. The copy removes scripts and interactive buttons; the original document remains in the workspace.
 
-Relative-path resources are not imported with the HTML file; use embedded assets or full URLs. Visual edits may normalize markup whitespace and quoting.
+Use a project ZIP to keep HTML together with its local images, styles, scripts, and referenced resources. **Portable HTML** embeds local resources in one file for offline use. Opening a lone HTML file keeps its existing embedded resources and URLs. Visual edits may normalize markup whitespace and quoting.
 
 Markword portable HTML restores its embedded editable source and document mode. Existing drafts from the former separate HTML page appear in the document list.
 
 ## Saving and exporting
 
-In the local workspace, **Save** or `Ctrl/Cmd+S` saves directly to the shared local database. Conflicting edits are saved as a separate copy. The document sidebar stays open when switching, creating, importing, or copying documents. Use **Export → Save as…** to write a file, or download a format below. The Pages edition retains browser file saving and downloads.
+In the local workspace, computers connected to the same service can edit the same document together. Changes merge automatically and appear on other computers within about a second. **Save** or `Ctrl/Cmd+S` syncs immediately to the shared database. Unsent edits stay in the browser across reloads and sync when the connection returns; undo keeps other people's edits. The document sidebar stays open on desktop; selecting a document on mobile closes it to make room for editing. Use **Export → Save as…** to write a file, or download a format below. The Pages edition retains browser file saving and downloads.
 
 | Format | Use it for |
 | --- | --- |
 | Markdown / text / Mermaid / HTML | Editable source; local attachments are separate |
-| Project ZIP | Back up the current document and its referenced local attachments, then reopen them for editing |
-| Portable HTML | Share an offline-readable document with its source and referenced local attachments |
+| Project ZIP | Back up the current document, its folder, tags, favorites, and referenced local attachments |
+| All documents ZIP | Back up all documents outside Trash, their organization and links, and the workspace’s local attachments |
+| Portable HTML | Share one offline-readable file with editable source and local resources; HTML pages retain their styles and scripts |
 | PDF / Word | Print or deliver a document; Word uses a fixed layout |
 
 ### Useful shortcuts
@@ -115,10 +128,9 @@ In the local workspace, **Save** or `Ctrl/Cmd+S` saves directly to the shared lo
 
 The local edition stores documents, trash, revisions, and attachments in `data/markword.sqlite3`, shared by browsers connected to that Markword service. Existing browser data is imported on first use; different documents with the same ID are kept as separate copies. The Pages edition retains separate browser storage.
 
-For a full local backup, stop the service and copy the `data` directory; Docker uses the `markword-data` volume. To export a single document:
+For a full local backup, stop the service and copy the `data` directory; Docker uses the `markword-data` volume. **Export → Project ZIP** backs up the current Markdown or HTML document with its organization and referenced local attachments. Reopening it creates a new editable copy.
 
-- **Markdown**: export a project ZIP to keep the current document and its referenced local attachments. ZIPs do not include revision history or other documents.
-- **HTML**: download the original HTML source or a project ZIP. Reopening the ZIP preserves HTML mode, styles, and scripts.
+**Export → All documents ZIP** saves all documents outside Trash as ordinary `.md` and `.html` files under `docs/`, organized by folder, plus local attachments and a manifest. Links between archived documents become relative paths. Open the ZIP in Markword to create new copies with their folders, tags, favorites, and links restored; links point to the imported copies.
 
 Editing and format conversion run in the browser. The local edition saves documents, revisions, and attachments to the connected Markword service and its SQLite database. That service also handles PDF/Word export.
 

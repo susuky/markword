@@ -25,7 +25,7 @@ async function downloadedBytes(download: Download) {
   return Buffer.concat(chunks)
 }
 
-test('sharing includes only document assets, library export keeps others, and the shared ZIP reopens', async ({ page, browser }) => {
+test('sharing includes only document assets, library export keeps others, and the shared ZIP reopens', async ({ page, browser, request }) => {
   await openProject(page)
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   const sharing = page.waitForEvent('download')
@@ -55,11 +55,14 @@ test('sharing includes only document assets, library export keeps others, and th
     await clean.close()
   }
 
+  // Reopening the ZIP keeps a pre-open revision of the shared source document.
+  const workspace = await (await request.get('/api/workspace')).json()
+  expect(workspace.revisions).toEqual(expect.arrayContaining([expect.objectContaining({ content: document })]))
   await page.getByRole('button', { name: 'Manage local assets', exact: true }).click()
   let warning = ''
   page.once('dialog', async (dialog) => { warning = dialog.message(); await dialog.dismiss() })
   await page.getByRole('button', { name: 'Delete keep.png', exact: true }).click()
-  await expect.poll(() => warning).toBe('This asset is referenced by the document. Delete it anyway?')
+  await expect.poll(() => warning).toBe('Another document or saved revision uses this asset. Deleting it affects those copies too. Delete it anyway?')
   await expect(page.locator('.asset-item')).toHaveCount(2)
 })
 

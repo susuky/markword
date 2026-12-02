@@ -10,7 +10,7 @@ const html = `<!doctype html>
 </body></html>`
 
 async function editHtml(page: Page, content = html) {
-  const editorTab = page.getByRole('tab', { name: 'Editor', exact: true })
+  const editorTab = page.getByRole('tab', { name: /^(Source|Editor)$/, exact: true })
   if (await editorTab.isVisible()) await editorTab.click()
   await page.getByRole('combobox', { name: 'Document mode', exact: true }).selectOption('html')
   if (await editorTab.isVisible()) await editorTab.click()
@@ -101,7 +101,7 @@ test('normal clicks and keyboard edits preserve text styling and work on button 
   await page.keyboard.press('Control+a')
   await page.keyboard.type('New button label')
   await page.keyboard.press('Enter')
-  await expect(preview.getByRole('button')).toHaveText('New button label')
+  await expect(preview.getByRole('button', { name: 'New button label', exact: true })).toHaveText('New button label')
   await preview.getByText('Body note', { exact: true }).fill('Edited body note')
   const saved = (await downloaded(page)).content
   expect(saved).toContain('<button>New button label</button>')
@@ -126,7 +126,7 @@ test('switching between Markdown and HTML changes the same document without repl
   await page.locator('.cm-content').fill(html)
   const shell = await page.locator('.app-shell').elementHandle()
   await page.getByRole('combobox', { name: 'Document mode' }).selectOption('html')
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/(?:\?document=[^#]+)?$/)
   await expect(page.frameLocator('iframe[title="HTML page preview"]').locator('h1')).toHaveText('Original heading')
   expect((await downloaded(page)).content).toBe(html)
   await page.getByRole('button', { name: 'Split', exact: true }).click()
@@ -167,7 +167,7 @@ test('dropping HTML into the HTML workspace opens the file without leaving the a
   const bounds = (await editor.boundingBox())!
   await editor.dispatchEvent('drop', { dataTransfer: transfer, clientX: bounds.x + 20, clientY: bounds.y + 20 })
   await transfer.dispose()
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/(?:\?document=[^#]+)?$/)
   await expect(page.frameLocator('iframe[title="HTML page preview"]').locator('h1')).toHaveText('Original heading')
   expect(await downloaded(page)).toEqual({ name: 'Dropped.html', content: html })
   const replacement = '<h1>Dropped on the preview</h1>'
@@ -176,7 +176,7 @@ test('dropping HTML into the HTML workspace opens the file without leaving the a
     transfer.items.add(new File([content], 'Preview.html', { type: 'text/html' }))
     body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
   }, replacement)
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/(?:\?document=[^#]+)?$/)
   await expect(page.frameLocator('iframe[title="HTML page preview"]').locator('h1')).toHaveText('Dropped on the preview')
   expect(await downloaded(page)).toEqual({ name: 'Preview.html', content: replacement })
 })
@@ -198,14 +198,14 @@ test('preview blocks executable content, navigation and injected text without ch
   await expect(preview.locator('h1 img')).toHaveCount(0)
   expect((await downloaded(page)).content).toContain('&lt;img src=x onerror=alert(1)&gt;')
   await preview.getByRole('link').click()
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/(?:\?document=[^#]+)?$/)
   await page.getByLabel('Link address', { exact: true }).fill('javascript:alert(1)')
   await page.getByRole('button', { name: 'Apply changes', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('Enter a valid address, such as https://example.com.')
   await expect(page.locator('body')).not.toHaveAttribute('data-escaped')
 })
 
-test('a second tab cannot silently overwrite a newer HTML draft', async ({ page, context }) => {
+test('two tabs merge HTML edits into the same draft', async ({ page, context }) => {
   await page.goto('/')
   await editHtml(page)
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
@@ -214,18 +214,23 @@ test('a second tab cannot silently overwrite a newer HTML draft', async ({ page,
   await expect(other.frameLocator('iframe[title="HTML page preview"]').locator('h1')).toHaveText('Original heading')
   await page.frameLocator('iframe[title="HTML page preview"]').locator('h1 [contenteditable]').fill('First tab update')
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
-  await other.frameLocator('iframe[title="HTML page preview"]').locator('h1 [contenteditable]').fill('Second tab update')
-  await expect(other.locator('.save-status')).toHaveText('Changed elsewhere. Save to keep a copy.')
-  expect((await downloaded(other)).content).toContain('Second tab update')
+  await other.frameLocator('iframe[title="HTML page preview"]').locator('strong [contenteditable]').fill('Second tab update')
+  await expect(other.locator('.save-status')).toHaveText('Saved locally')
+  await expect(other.frameLocator('iframe[title="HTML page preview"]').locator('h1')).toHaveText('First tab update')
+  await expect(page.frameLocator('iframe[title="HTML page preview"]').locator('strong')).toHaveText('Second tab update')
+  const exported = (await downloaded(other)).content
+  expect(exported).toContain('<h1>First tab update</h1>')
+  expect(exported).toContain('<strong>Second tab update</strong>')
   await page.reload()
   await expect(page.frameLocator('iframe[title="HTML page preview"]').locator('h1')).toHaveText('First tab update')
+  await expect(page.frameLocator('iframe[title="HTML page preview"]').locator('strong')).toHaveText('Second tab update')
 })
 
 test('storage failure keeps HTML edits and downloads available in the workspace', async ({ page }) => {
   await page.goto('/')
   await editHtml(page)
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
-  await page.route('**/api/workspace/drafts/*', async (route) => {
+  await page.route('**/api/workspace/drafts/**', async (route) => {
     if (route.request().method() === 'POST') await route.fulfill({ status: 507, json: { detail: 'Workspace storage is full' } })
     else await route.continue()
   })
@@ -242,12 +247,12 @@ test('mobile editing can switch between the rendered page and source without ove
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/')
   await editHtml(page)
-  await page.getByRole('tab', { name: 'Preview', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   await expect(page.locator('.pane--editor')).toBeHidden()
   await page.frameLocator('iframe[title="HTML page preview"]').locator('h1 [contenteditable]').fill('Edited on mobile')
-  await page.getByRole('tab', { name: 'Editor', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Source|Editor)$/, exact: true }).click()
   await expect(page.locator('.cm-content')).toContainText('Edited on mobile')
-  await page.getByRole('tab', { name: 'Preview', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   await expect(page.frameLocator('iframe[title="HTML page preview"]').locator('h1')).toHaveText('Edited on mobile')
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

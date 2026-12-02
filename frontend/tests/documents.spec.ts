@@ -1,6 +1,12 @@
 import { expect, test } from './shared-workspace-fixture'
 import { type Page } from '@playwright/test'
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem('markword.preference.show-source', 'true')
+  })
+})
+
 const source = (page: Page) => page.locator('.editor-host .cm-line').allTextContents().then((lines) => lines.join('\n'))
 const library = (page: Page) => page.getByRole('complementary', { name: 'Documents', exact: true })
 async function showDocuments(page: Page) {
@@ -159,7 +165,7 @@ test('renaming, searching, copying, trashing, and restoring preserve the source'
   await expect(page.locator('.document-heading')).toContainText('工作筆記')
   await expect.poll(() => source(page)).toBe(original)
   await library(page).getByRole('searchbox', { name: 'Search documents', exact: true }).fill('找不到的名稱')
-  await expect(library(page)).toContainText('No documents match this name.')
+  await expect(library(page)).toContainText('No matching documents.')
   await library(page).getByRole('searchbox', { name: 'Search documents', exact: true }).fill('工作')
   await expect(library(page).locator('.document-list__open')).toHaveCount(1)
   await documentRow(page, '工作筆記').locator('summary').click()
@@ -268,24 +274,33 @@ test('migration preserves Markdown data and opens the legacy HTML draft in the w
   await expect(page.locator('.revision-list')).toContainText('No revisions yet.')
 })
 
-test('a save conflict stops switching without discarding either tab’s content', async ({ page, context }) => {
+test('switching documents saves both tabs’ pending changes in the shared original', async ({ page, context, request }) => {
   await page.goto('/')
-  await page.locator('.cm-content').fill('# Shared note\n\nStarting content.')
+  const original = '# Shared note\n\nStarting content.'
+  await page.locator('.cm-content').fill(original)
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
   const other = await context.newPage()
   await other.goto('/')
-  await expect.poll(() => source(other)).toBe('# Shared note\n\nStarting content.')
+  await expect.poll(() => source(other)).toBe(original)
   await expect(other.locator('.save-status')).toHaveText('Saved locally')
-  await page.locator('.cm-content').fill('# Shared note\n\nFirst tab saved.')
-  await expect(page.locator('.save-status')).toHaveText('Saved locally')
-  await other.locator('.cm-content').fill('# Shared note\n\nSecond tab still has this copy.')
-  await expect(other.locator('.save-status')).toContainText('Changed elsewhere')
+  const additions = ['\n\nWritten in the first tab.', '\n\nWritten in the second tab.']
+  await Promise.all([page, other].map(async (client, index) => {
+    await client.locator('.cm-content').focus()
+    await client.keyboard.press('Control+End')
+    await client.keyboard.insertText(additions[index])
+  }))
   await showDocuments(other)
   await other.locator('.activity-rail').getByRole('button', { name: 'New document', exact: true }).click()
-  await expect(library(other).getByRole('alert')).toContainText('Another tab saved changes')
-  await expect.poll(() => source(other)).toBe('# Shared note\n\nSecond tab still has this copy.')
-  await expect.poll(() => source(page)).toBe('# Shared note\n\nFirst tab saved.')
-  await expect(library(other).locator('.document-list__open')).toHaveCount(1)
+  await expect.poll(() => source(other)).toBe('')
+  await expect(library(other).getByRole('alert')).toHaveCount(0)
+  await expect(library(other).locator('.document-list__open')).toHaveCount(2)
+  for (const addition of additions) await expect.poll(() => source(page)).toContain(addition)
+  const merged = await source(page)
+  expect(merged).toContain(original)
+  await openDocument(other, 'Shared note')
+  await expect.poll(() => source(other)).toBe(merged)
+  expect((await (await request.get('/api/workspace/drafts/current')).json()).content).toBe(merged)
+  await expect(other.locator('.save-status')).toHaveText('Saved locally')
 })
 
 test('revision limits apply per document and a revision from another document cannot be restored', async ({ page }) => {

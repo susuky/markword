@@ -2,6 +2,12 @@ import { expect, test } from './shared-workspace-fixture'
 import { type Download, type Page } from '@playwright/test'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem('markword.preference.show-source', 'true')
+  })
+})
+
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF9sAAAAASUVORK5CYII=', 'base64')
 const source = (page: Page) => page.locator('.editor-host .cm-line').allTextContents().then((lines) => lines.join('\n'))
 const projectFile = (entries: Record<string, Uint8Array>) => ({
@@ -21,7 +27,7 @@ async function exportFile(page: Page, name: RegExp) {
   return bytes(await download)
 }
 
-async function expectChart(page: Page, previousPath?: string | null) {
+async function expectMarkdownChart(page: Page, previousPath?: string | null) {
   const image = page.locator('.markdown-body img')
   await expect(image).toHaveCount(1)
   if (previousPath) await expect.poll(async () => {
@@ -29,6 +35,13 @@ async function expectChart(page: Page, previousPath?: string | null) {
     return Boolean(path && path !== previousPath)
   }).toBe(true)
   await expect(image).toHaveClass(/is-resolved/)
+  await expect.poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBe(1)
+}
+
+const htmlPreview = (page: Page) => page.frameLocator('iframe[title="HTML page preview"]')
+async function expectHtmlChart(page: Page) {
+  const image = htmlPreview(page).locator('img')
+  await expect(image).toHaveCount(1)
   await expect.poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBe(1)
 }
 
@@ -59,16 +72,21 @@ test('dropping a wrapped report ZIP selects its HTML homepage, resolves images, 
   await page.locator('.workspace').dispatchEvent('drop', { dataTransfer: transfer })
   await transfer.dispose()
 
-  await expect(page.locator('.markdown-body h1')).toHaveText('Training report')
-  await expectChart(page)
+  await expect(htmlPreview(page).locator('h1')).toHaveText('Training report')
+  await expectHtmlChart(page)
   const imported = await source(page)
   expect(imported).toContain('Training progress')
-  expect(imported).not.toMatch(/Audit notes|Fenced example only|Download original report|HIDDEN_SOURCE_SENTINEL|zipHtmlAttack|onload=/)
+  expect(imported).not.toMatch(/Audit notes|Fenced example only/)
+  expect(imported).toContain('Download original report')
+  expect(imported).toContain('HIDDEN_SOURCE_SENTINEL')
+  expect(imported).toContain('<script>window.zipHtmlAttack=true</script>')
   expect(await page.evaluate(() => Reflect.get(window, 'zipHtmlAttack'))).toBeUndefined()
   const summary = page.getByRole('complementary', { name: 'Import summary', exact: true })
-  await expect(summary).toContainText('Page layout and styles do not carry over to Markdown')
-  await expect(summary).not.toContainText('Images with missing or relative paths')
-  await page.getByRole('button', { name: 'Close import summary', exact: true }).click()
+  if (await summary.isVisible()) {
+    await expect(summary).not.toContainText('converted to Markdown')
+    await expect(summary).not.toContainText('Images with missing or relative paths')
+    await page.getByRole('button', { name: 'Close import summary', exact: true }).click()
+  }
 
   const exported = unzipSync(await exportFile(page, /^Document \+ asset library ZIP/))
   const imagePath = Object.keys(exported).find((path) => path.endsWith('/chart.png'))!
@@ -83,7 +101,7 @@ test('dropping a wrapped report ZIP selects its HTML homepage, resolves images, 
   await expect.poll(() => source(page)).toBe(original)
 })
 
-test('repeated HTML ZIP imports remap image collisions and keep images through project ZIP and portable HTML round trips', async ({ page }) => {
+test('repeated HTML ZIP imports keep independent image assets and editable HTML through both exports', async ({ page }) => {
   await page.goto('/')
   const archive = projectFile({
     'audit.md': strToU8('# Earlier audit entry'),
@@ -92,31 +110,43 @@ test('repeated HTML ZIP imports remap image collisions and keep images through p
   })
   const input = page.locator('input[type=file]').first()
   await input.setInputFiles(archive)
-  await expect(page.locator('.markdown-body h1')).toHaveText('Image round trip')
-  await expectChart(page)
-  const firstPath = await page.locator('.markdown-body img').getAttribute('data-asset-path')
+  await expect(page.getByRole('combobox', { name: 'Document mode', exact: true })).toHaveValue('html')
+  await expect(htmlPreview(page).locator('h1')).toHaveText('Image round trip')
+  await expectHtmlChart(page)
+  const firstDocument = new URL(page.url()).searchParams.get('document')
   await input.setInputFiles(archive)
-  await expectChart(page, firstPath)
-  const secondPath = await page.locator('.markdown-body img').getAttribute('data-asset-path')
-  expect(secondPath).not.toBe(firstPath)
-  expect(secondPath).toBeTruthy()
+  await expect.poll(() => new URL(page.url()).searchParams.get('document')).not.toBe(firstDocument)
+  await expectHtmlChart(page)
+  const readImagePaths = () => page.evaluate(async () => {
+    const module = '/src/storage.ts'
+    const { listAssets } = await import(/* @vite-ignore */ module)
+    return (await listAssets()).filter((asset: { name: string }) => asset.name === 'chart.png')
+      .map((asset: { path: string }) => asset.path)
+  })
+  await expect.poll(readImagePaths).toHaveLength(2)
+  expect(new Set(await readImagePaths()).size).toBe(2)
 
   const project = await exportFile(page, /^Project ZIP Document and referenced local assets$/)
   const entries = unzipSync(project)
   const manifest = JSON.parse(strFromU8(entries['markword.json']))
-  expect(manifest.assets).toHaveLength(1)
-  expect(Buffer.from(entries[manifest.assets[0].path])).toEqual(png)
+  expect(manifest.mode).toBe('html')
+  const image = manifest.assets.find((asset: { name: string }) => asset.name === 'chart.png')
+  expect(image).toBeTruthy()
+  expect(Buffer.from(entries[image.path])).toEqual(png)
+  const secondDocument = new URL(page.url()).searchParams.get('document')
   await input.setInputFiles({ name: 'Round trip.zip', mimeType: 'application/zip', buffer: project })
-  await expectChart(page, secondPath)
-  await expect(page.locator('.markdown-body h1')).toHaveText('Image round trip')
-  const projectPath = await page.locator('.markdown-body img').getAttribute('data-asset-path')
+  await expect.poll(() => new URL(page.url()).searchParams.get('document')).not.toBe(secondDocument)
+  await expectHtmlChart(page)
+  await expect(htmlPreview(page).locator('h1')).toHaveText('Image round trip')
 
   const html = await exportFile(page, /^Portable HTML/)
-  expect(html.toString()).toContain('id="markword-source"')
+  expect(html.toString()).toContain('data:image/png;base64,')
+  const thirdDocument = new URL(page.url()).searchParams.get('document')
   await input.setInputFiles({ name: 'Round trip.html', mimeType: 'text/html', buffer: html })
-  await expectChart(page, projectPath)
-  await expect(page.locator('.markdown-body h1')).toHaveText('Image round trip')
-  expect(await source(page)).toContain('![Chart](./assets/')
+  await expect.poll(() => new URL(page.url()).searchParams.get('document')).not.toBe(thirdDocument)
+  await expectHtmlChart(page)
+  await expect(htmlPreview(page).locator('h1')).toHaveText('Image round trip')
+  await expect(htmlPreview(page).locator('h1 [contenteditable]')).toBeVisible()
 })
 
 test('a Markword manifest keeps its selected Markdown and fenced HTML even when an HTML homepage is present', async ({ page }) => {
@@ -137,18 +167,19 @@ test('a Markword manifest keeps its selected Markdown and fenced HTML even when 
   expect(await page.evaluate(() => Reflect.get(window, 'zipHtmlAttack'))).toBeUndefined()
 })
 
-test('a ZIP containing only an HTML document uses its body and reports an image absent from the archive', async ({ page }) => {
+test('a ZIP containing only an HTML document preserves its HTML and reports an image absent from the archive', async ({ page }) => {
   await page.goto('/')
   await page.locator('input[type=file]').first().setInputFiles(projectFile({
     'Report.HTM': strToU8('<h1>HTML-only report</h1><p>Keep the body content.</p><img src="images/missing.png" alt="Missing training chart">'),
     'notes.txt': strToU8('A separate attachment'),
   }))
-  await expect(page.locator('.markdown-body h1')).toHaveText('HTML-only report')
-  await expect(page.locator('.markdown-body')).toContainText('Keep the body content.')
-  expect(await source(page)).toContain('![Missing training chart](images/missing.png)')
+  await expect(htmlPreview(page).locator('h1')).toHaveText('HTML-only report')
+  await expect(htmlPreview(page).locator('body')).toContainText('Keep the body content.')
+  expect(await source(page)).toContain('src="images/missing.png"')
+  await expect(page.getByRole('combobox', { name: 'Document mode', exact: true })).toHaveValue('html')
   const summary = page.getByRole('complementary', { name: 'Import summary', exact: true })
-  await expect(summary).toContainText('Images with missing or relative paths: 1')
-  await expect(summary).toContainText('Missing training chart')
+  await expect(summary).toContainText('missing.png')
+  await expect(summary).not.toContainText('converted to Markdown')
   await expect(page.locator('.toast')).toHaveCount(0)
 })
 
@@ -165,7 +196,7 @@ test('portable HTML inside a generic ZIP prefers its embedded image while preser
     'assets/photo.png': strToU8(sibling),
   }))
   await expect(page.locator('.markdown-body h1')).toHaveText('Embedded priority')
-  await expectChart(page)
+  await expectMarkdownChart(page)
   const embeddedPath = await page.locator('.markdown-body img').getAttribute('data-asset-path')
   expect(embeddedPath).toBeTruthy()
   expect(embeddedPath).not.toBe('assets/photo.png')

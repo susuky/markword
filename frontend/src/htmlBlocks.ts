@@ -57,9 +57,10 @@ export function collectHtmlBlocks(document: Document) {
   const blocks: HtmlBlock[] = []
   for (const element of document.body.querySelectorAll<HTMLElement>(BLOCKS)) {
     if (!isVisibleContent(element) || element.closest('svg, math, select, textarea, iframe, object')) continue
+    if (element.parentElement?.closest('[data-markword-visual]')) continue
     // A single unstyled wrapper adds no useful choice above its only child.
     if (element.tagName === 'DIV' && !element.id && !element.className && !element.getAttribute('style') && contentChildren(element).length <= 1 && !Array.from(element.childNodes).some((node) => node.nodeType === 3 && node.textContent?.trim())) continue
-    if (!element.textContent?.trim() && !element.matches('img, picture, video, audio, hr') && !element.querySelector('img, video, audio, svg, canvas, iframe, object, hr')) continue
+    if (!element.textContent?.trim() && !element.matches('img, picture, video, audio, hr, p, h1, h2, h3, h4, h5, h6, li') && !element.querySelector('img, video, audio, svg, canvas, iframe, object, hr')) continue
     const id = getHtmlBlockId(element)
     let parent = element.parentElement
     while (parent && parent !== document.body && !elements.has(getHtmlBlockId(parent))) parent = parent.parentElement
@@ -123,10 +124,23 @@ function updateImageLayout(element: HTMLElement) {
   else element.setAttribute(LAYOUT_ATTRIBUTE, 'two-columns')
 }
 
-export function moveHtmlBlock(element: HTMLElement, target: HTMLElement, placement: 'before' | 'after') {
-  if (!isMovable(element) || !isMovable(target) || element === target || element.parentElement !== target.parentElement) throw new Error('Move blocks within the same section.')
-  const parent = element.parentElement!
-  parent.insertBefore(element, placement === 'before' ? target : target.nextSibling)
+export function moveHtmlBlock(element: HTMLElement, target: HTMLElement, placement: 'before' | 'after' | 'inside') {
+  const pageTarget = placement === 'inside' && target === element.ownerDocument.body
+  if (!isMovable(element) || (!pageTarget && !isMovable(target)) || element === target || element.contains(target)) throw new Error('Choose a different block.')
+  const previousParent = element.parentElement!
+  if (placement === 'inside' && !target.matches('body, main, article, section, aside, div, blockquote, details, ul, ol')) throw new Error('Choose a section to place this block inside.')
+  const parent = placement === 'inside' ? target : target.parentElement!
+  if (parent.matches('ul, ol') && !element.matches('li')) throw new Error('Place list items inside a list.')
+  let moved = element
+  if (element.matches('li') && !parent.matches('ul, ol')) {
+    // A list item keeps its list semantics when moved into another section.
+    const list = previousParent.matches('ul, ol') ? previousParent.cloneNode(false) as HTMLElement : element.ownerDocument.createElement('ul')
+    list.removeAttribute('id')
+    list.append(element)
+    moved = list
+  }
+  parent.insertBefore(moved, placement === 'inside' ? null : placement === 'before' ? target : target.nextSibling)
+  updateImageLayout(previousParent)
   updateImageLayout(parent)
   return element
 }
@@ -231,8 +245,8 @@ function ensureLayoutStyles(document: Document) {
   style.setAttribute('data-markword-layout-styles', '')
   style.textContent = `[data-markword-layout]{display:grid!important;grid-auto-flow:row!important;grid-template-rows:none!important;gap:24px}
 [data-markword-layout="single"]{grid-template-columns:minmax(0,1fr)!important}
-[data-markword-layout="two-columns"],[data-markword-layout="image-left"],[data-markword-layout="image-right"]{grid-template-columns:repeat(2,minmax(0,1fr))!important}
-[data-markword-layout="three-columns"]{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+[data-markword-layout="two-columns"],[data-markword-layout="image-left"],[data-markword-layout="image-right"]{grid-template-columns:var(--markword-columns,repeat(2,minmax(0,1fr)))!important}
+[data-markword-layout="three-columns"]{grid-template-columns:var(--markword-columns,repeat(3,minmax(0,1fr)))!important}
 [data-markword-layout]>:not(script):not(style):not([hidden]){position:static!important;float:none!important;grid-area:auto!important;order:0!important;min-width:0;max-width:100%;box-sizing:border-box}
 [data-markword-layout] img{max-width:100%;height:auto}
 @media(max-width:640px){[data-markword-layout]{grid-template-columns:minmax(0,1fr)!important}}`
@@ -251,6 +265,7 @@ export function setHtmlBlockLayout(element: HTMLElement, layout: HtmlLayout) {
   for (const child of contentChildren(element)) {
     for (const property of ['position', 'float', 'grid-area', 'grid-column', 'grid-row', 'order']) child.style.removeProperty(property)
   }
+  element.style.removeProperty('--markword-columns')
   element.setAttribute(LAYOUT_ATTRIBUTE, layout)
   ensureLayoutStyles(element.ownerDocument)
 }

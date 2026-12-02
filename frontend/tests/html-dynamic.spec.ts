@@ -62,6 +62,7 @@ async function expectReport(frame: FrameLocator, north = 2, south = 3) {
   await expect(frame.locator('#rows tr')).toHaveCount(2)
   await expect(frame.locator('#rows td')).toHaveText(['North', String(north), 'South', String(south)])
   await expect(frame.locator('#bars .bar')).toHaveText([String(north), String(south)])
+  await expect(frame.locator('.bar-track').first()).toBeVisible()
   const ratios = await frame.locator('.bar-track').evaluateAll(tracks => tracks.map(track => (
     track.firstElementChild!.getBoundingClientRect().width / track.getBoundingClientRect().width
   )))
@@ -73,7 +74,7 @@ async function downloaded(page: Page) {
   await page.getByRole('button', { name: 'Command palette', exact: true }).click()
   await page.getByRole('textbox', { name: 'Search commands', exact: true }).fill('Download source')
   const pending = page.waitForEvent('download')
-  await page.keyboard.press('Enter')
+  await page.getByRole('option', { name: /^Download source(?:\s|$)/ }).click()
   const download = await pending
   const chunks: Buffer[] = []
   for await (const chunk of (await download.createReadStream())!) chunks.push(Buffer.from(chunk))
@@ -136,6 +137,9 @@ test('editing embedded data recomputes the chart, total and table through redraw
   await page.getByRole('button', { name: 'Interactive preview', exact: true }).click()
   await interactivePreview(page).getByRole('button', { name: 'Redraw report', exact: true }).click()
   await expectReport(interactivePreview(page), 6)
+  await page.getByRole('button', { name: 'Edit page', exact: true }).click()
+  await updateCount(page, 8)
+  await expectReport(preview(page), 8)
 })
 
 test('readonly textarea accepts multiline edits and interactive controls read the saved value', async ({ page }) => {
@@ -283,10 +287,10 @@ document.getElementById('navigate-parent').addEventListener('click', () => { try
 </script>`
   const source = report.replace('</main>', `${probes}</main>`)
   await page.goto('/')
-  const parentURL = page.url()
   await page.evaluate(() => localStorage.setItem('dynamic-storage', 'original'))
   await openReport(page, source)
   await expectReport(preview(page))
+  const parentURL = page.url()
   await expect(page.locator('body')).not.toHaveAttribute('data-dynamic-escaped')
   expect(await page.evaluate(() => localStorage.getItem('dynamic-storage'))).toBe('original')
   await page.getByRole('button', { name: 'Interactive preview', exact: true }).click()

@@ -6,6 +6,7 @@ from threading import Barrier
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pycrdt import Doc, Map, Text
 
 from backend.main import app
 from backend.workspace import router
@@ -43,6 +44,21 @@ def asset(asset_id="asset-1", path="assets/note.txt", content=b"attachment"):
         "type": "text/plain", "kind": "file", "size": len(content),
         "createdAt": 100, "updatedAt": 200,
         "data": base64.b64encode(content).decode(),
+    }
+
+
+def collaboration_document(client, document_id="current"):
+    response = client.post(f"/api/workspace/drafts/{document_id}/sync", json={})
+    assert response.status_code == 200, response.text
+    document = Doc({"content": Text(), "metadata": Map()})
+    document.apply_update(base64.b64decode(response.json()["update"]))
+    return document, response.json()
+
+
+def collaboration_payload(document):
+    return {
+        "update": base64.b64encode(document.get_update()).decode(),
+        "stateVector": base64.b64encode(document.get_state()).decode(),
     }
 
 
@@ -213,3 +229,219 @@ def test_assets_download_without_executing_as_workspace_documents(client, conten
     assert "%0D%0A" in response.headers["content-disposition"]
     assert response.headers["content-security-policy"] == "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'"
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_collaboration_seeds_existing_document_once_across_clients(client):
+    original = save(client, "current", "# 原文 😀\n\n保留每個字。", metadata={"mode": "markdown"}).json()
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        responses = list(executor.map(
+            lambda _: TestClient(app).post("/api/workspace/drafts/current/sync", json={}), range(8),
+        ))
+    assert {response.status_code for response in responses} == {200}
+    assert all(response.json()["draft"] == original for response in responses)
+    assert len({response.json()["update"] for response in responses}) == 1
+    document = Doc({"content": Text(), "metadata": Map()})
+    for response in responses:
+        document.apply_update(base64.b64decode(response.json()["update"]))
+    assert str(document["content"]) == original["content"]
+    assert document["metadata"].to_py() == original["metadata"]
+    empty = client.post("/api/workspace/drafts/current/sync", json={"stateVector": responses[0].json()["stateVector"]})
+    assert empty.status_code == 200
+    assert empty.json()["draft"] == original
+    assert base64.b64decode(empty.json()["update"]) == b"\x00\x00"
+
+
+def test_collaboration_merges_concurrent_text_and_metadata_and_retries_idempotently(client):
+    save(client, "current", "共同內容 😀\n結尾", metadata={"mode": "markdown"})
+    first, _ = collaboration_document(client)
+    second, _ = collaboration_document(client)
+    first["content"].insert(0, "甲方：")
+    first["metadata"]["name"] = "共同文件"
+    second["content"].insert(len(second["content"]), "\n乙方補充")
+    second["metadata"]["theme"] = "Dark"
+    payloads = [collaboration_payload(first), collaboration_payload(second)]
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        responses = list(executor.map(
+            lambda payload: TestClient(app).post("/api/workspace/drafts/current/sync", json=payload), payloads,
+        ))
+    assert [response.status_code for response in responses] == [200, 200]
+    expected = "甲方：共同內容 😀\n結尾\n乙方補充"
+    draft = client.get("/api/workspace/drafts/current").json()
+    assert draft["content"] == expected
+    assert draft["metadata"] == {"mode": "markdown", "name": "共同文件", "theme": "Dark"}
+    assert draft["version"] == 3
+    for document, payload in zip((first, second), payloads):
+        response = client.post("/api/workspace/drafts/current/sync", json=payload)
+        assert response.status_code == 200
+        assert response.json()["draft"] == draft
+        document.apply_update(base64.b64decode(response.json()["update"]))
+        assert str(document["content"]) == expected
+        assert document["metadata"].to_py() == draft["metadata"]
+
+
+def test_collaboration_same_position_insertions_and_overlapping_deletions_converge(client):
+    save(client, "current", "abcdef")
+    first, _ = collaboration_document(client)
+    second, _ = collaboration_document(client)
+    del first["content"][1:4]
+    del second["content"][2:5]
+    first["content"].insert(1, "甲")
+    second["content"].insert(1, "乙")
+    for document in (first, second):
+        assert client.post("/api/workspace/drafts/current/sync", json=collaboration_payload(document)).status_code == 200
+    latest, result = collaboration_document(client)
+    for document in (first, second):
+        document.apply_update(base64.b64decode(result["update"]))
+        assert str(document["content"]) == str(latest["content"])
+    content = str(latest["content"])
+    assert content.startswith("a") and content.endswith("f")
+    assert set(content) == {"a", "甲", "乙", "f"}
+    assert len(content) == 4
+
+
+def test_collaboration_state_survives_restart_and_accepts_offline_edits(client):
+    save(client, "current", "Before restart")
+    offline, _ = collaboration_document(client)
+    online, _ = collaboration_document(client)
+    online["content"].insert(0, "Online: ")
+    assert client.post("/api/workspace/drafts/current/sync", json=collaboration_payload(online)).status_code == 200
+    offline["content"].insert(len(offline["content"]), " + offline")
+
+    restarted = FastAPI()
+    restarted.include_router(router)
+    with TestClient(restarted) as after_restart:
+        response = after_restart.post("/api/workspace/drafts/current/sync", json=collaboration_payload(offline))
+        assert response.status_code == 200
+        offline.apply_update(base64.b64decode(response.json()["update"]))
+        assert str(offline["content"]) == "Online: Before restart + offline"
+        reloaded, result = collaboration_document(after_restart)
+        assert str(reloaded["content"]) == str(offline["content"])
+        assert result["draft"]["version"] == 3
+
+
+def test_collaboration_polls_deletions_even_when_the_state_vector_is_unchanged(client):
+    save(client, "current", "保留😀刪除")
+    first, initial = collaboration_document(client)
+    second, _ = collaboration_document(client)
+    del first["content"][len("保留😀".encode()):]
+    response = client.post("/api/workspace/drafts/current/sync", json=collaboration_payload(first))
+    assert response.status_code == 200
+    assert response.json()["stateVector"] == initial["stateVector"]
+    polled = client.post("/api/workspace/drafts/current/sync", json={"stateVector": initial["stateVector"]})
+    assert polled.status_code == 200
+    second.apply_update(base64.b64decode(polled.json()["update"]))
+    assert str(second["content"]) == "保留😀"
+    assert polled.json()["draft"]["version"] == 2
+
+
+def test_legacy_save_rename_and_restore_share_the_collaboration_document(client):
+    original = "標題 😀\n保留中間的一段\n原始結尾"
+    save(client, "current", original, metadata={"mode": "markdown", "old": True})
+    offline, _ = collaboration_document(client)
+    offset = len("標題 😀\n保留".encode())
+    offline["content"].insert(offset, "遠端新增")
+    changed = "新標題 😀\n保留中間的一段\n新的結尾"
+    saved = save(client, "current", changed, version=1, metadata={"mode": "markdown", "name": "新名稱"})
+    assert saved.status_code == 200
+    response = client.post("/api/workspace/drafts/current/sync", json=collaboration_payload(offline))
+    assert response.status_code == 200
+    merged = response.json()["draft"]
+    assert merged["content"] == "新標題 😀\n保留遠端新增中間的一段\n新的結尾"
+    assert merged["metadata"] == {"mode": "markdown", "name": "新名稱"}
+
+    assert client.post("/api/workspace/revisions", json=revision(content="歷史 😀\n第二行")).status_code == 200
+    restored = client.post("/api/workspace/restore", json={
+        "revisionId": "revision-1", "currentContent": merged["content"], "currentMetadata": merged["metadata"],
+        "expectedVersion": merged["version"], "documentId": "current",
+    })
+    assert restored.status_code == 200
+    reloaded, result = collaboration_document(client)
+    assert str(reloaded["content"]) == "歷史 😀\n第二行"
+    assert result["draft"] == restored.json()["draft"]
+    assert reloaded["metadata"].to_py() == {"mode": "markdown"}
+    history = client.get("/api/workspace/revisions", params={"documentId": "current"}).json()
+    assert history[0]["reason"] == "pre-restore"
+    assert history[0]["content"] == merged["content"]
+
+
+def test_collaboration_rejects_trash_updates_and_resumes_after_restore(client):
+    save(client, "current", "Original")
+    document, _ = collaboration_document(client)
+    document["content"].insert(len(document["content"]), " + pending")
+    payload = collaboration_payload(document)
+    assert client.post("/api/workspace/drafts/current/trash", json={"trashed": True, "expectedVersion": 1}).status_code == 200
+    assert client.post("/api/workspace/drafts/current/sync", json=payload).status_code == 409
+    assert client.get("/api/workspace/drafts/current").json()["content"] == "Original"
+    assert client.post("/api/workspace/drafts/current/trash", json={"trashed": False, "expectedVersion": 2}).status_code == 200
+    restored = client.post("/api/workspace/drafts/current/sync", json=payload)
+    assert restored.status_code == 200
+    assert restored.json()["draft"]["content"] == "Original + pending"
+    assert restored.json()["draft"]["version"] == 4
+    assert client.post("/api/workspace/drafts/missing/sync", json={}).status_code == 404
+
+
+def test_invalid_collaboration_updates_roll_back_document_and_shared_state(client):
+    original = save(client, "current", "Keep original", metadata={"mode": "markdown"}).json()
+    _, initial = collaboration_document(client)
+    invalid = [
+        {"update": "not base64!"}, {"update": ""},
+        {"update": base64.b64encode(b"invalid binary").decode()}, {"stateVector": ""},
+    ]
+    changed, _ = collaboration_document(client)
+    changed["content"].insert(0, "Must roll back: ")
+    invalid.append({**collaboration_payload(changed), "stateVector": "broken!"})
+    invalid.append({**collaboration_payload(changed), "stateVector": base64.b64encode(b"broken").decode()})
+    changed["metadata"]["nested"] = {"not": "a primitive"}
+    invalid.append(collaboration_payload(changed))
+    unknown, _ = collaboration_document(client)
+    unknown["other"] = Text("Unknown root")
+    invalid.append(collaboration_payload(unknown))
+    embedded, _ = collaboration_document(client)
+    embedded["content"].insert_embed(0, {"unsupported": "embed"})
+    invalid.append(collaboration_payload(embedded))
+
+    for payload in invalid:
+        response = client.post("/api/workspace/drafts/current/sync", json=payload)
+        assert response.status_code == 422, response.text
+        assert client.get("/api/workspace/drafts/current").json() == original
+        _, unchanged = collaboration_document(client)
+        assert unchanged == initial
+
+
+def test_imported_copies_have_independent_collaboration_state(client):
+    save(client, "current", "Shared original")
+    _, original = collaboration_document(client)
+    imported = client.post("/api/workspace/import", json={"drafts": [imported_draft("current", "Browser original")]})
+    copied_id = imported.json()["documentIds"]["current"]
+    copied, _ = collaboration_document(client, copied_id)
+    assert str(copied["content"]) == "Browser original"
+    copied["content"].insert(0, "Edited copy: ")
+    saved = client.post(f"/api/workspace/drafts/{copied_id}/sync", json=collaboration_payload(copied))
+    assert saved.status_code == 200
+    assert saved.json()["draft"]["content"] == "Edited copy: Browser original"
+    _, untouched = collaboration_document(client)
+    assert untouched == original
+
+
+@pytest.mark.parametrize("document_id,metadata,expected", [
+    ("html", {}, {"mode": "html", "name": "page"}),
+    ("html", {"filename": None}, {"filename": None, "mode": "html", "name": "page"}),
+    ("doc-legacy-html", {"filename": "報告.HTML", "theme": "Dark"},
+     {"filename": "報告.HTML", "theme": "Dark", "mode": "html", "name": "報告"}),
+    ("html", {"filename": "report.backup", "name": ""},
+     {"filename": "report.backup", "mode": "html", "name": "report.backup"}),
+    ("html", {"filename": "report.htm", "name": "自訂名稱"},
+     {"filename": "report.htm", "mode": "html", "name": "自訂名稱"}),
+    ("html", {"mode": "markdown", "name": "保留 Markdown"},
+     {"mode": "markdown", "name": "保留 Markdown"}),
+])
+def test_first_collaboration_sync_preserves_legacy_html_mode_and_name(client, document_id, metadata, expected):
+    content = "<h1>舊版文件</h1>"
+    save(client, document_id, content, metadata=metadata)
+    document, result = collaboration_document(client, document_id)
+    assert str(document["content"]) == content
+    assert document["metadata"].to_py() == expected
+    assert result["draft"]["metadata"] == expected
+    assert client.get(f"/api/workspace/drafts/{document_id}").json()["metadata"] == expected
+    _, repeated = collaboration_document(client, document_id)
+    assert repeated == result

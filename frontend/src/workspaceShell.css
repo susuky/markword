@@ -199,7 +199,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .import-summary > ul > li + li { margin-top: 12px; }
 .import-summary__details { margin-top: 6px; padding-left: 20px; font-size: 13px; overflow-wrap: anywhere; }
 .import-summary-trigger small { padding: 2px 5px; border-radius: 4px; color: var(--accent); background: var(--accent-soft); font-size: 10px; }
-.toast { position: fixed; z-index: 150; bottom: 58px; left: 50%; max-width: calc(100vw - 32px); transform: translateX(-50%); padding: 11px 18px; border: 1px solid #454b40; border-radius: 9px; color: #fff; background: var(--rail); font-size: 13px; line-height: 1.6; box-shadow: var(--shadow-panel); }
+.toast { position: fixed; pointer-events: none; z-index: 150; bottom: 58px; left: 50%; max-width: calc(100vw - 32px); transform: translateX(-50%); padding: 11px 18px; border: 1px solid #454b40; border-radius: 9px; color: #fff; background: var(--rail); font-size: 13px; line-height: 1.6; box-shadow: var(--shadow-panel); }
 
 .is-focus-mode.app-shell { grid-template-areas: "workspace"; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .is-focus-mode :is(.activity-rail, .workspace-sidebar, .app-header, .workspace-toolbar, .mobile-view-tabs, .status-bar, .splitter, .pane--preview) { display: none; }
@@ -308,4 +308,25 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 }
 @media (forced-colors: active) {
   .rail-button.is-active, .view-mode-trigger.is-active, .document-list > li.is-current { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
+.is-focus-mode.is-visual-only .pane--editor { display:none !important; }
+.is-focus-mode.is-visual-only .pane--preview { display:flex !important; flex:1 !important; }
+.is-focus-mode.is-visual-only .preview-header { display:none; }
+.is-focus-mode .html-edit-toolbar, .is-focus-mode .html-structure, .is-focus-mode .html-block-settings { display:none; }
+.is-focus-mode .html-workbench, .is-focus-mode .html-workbench.has-settings { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+.is-focus-mode .html-empty-canvas { inset-inline-start:0; }
+.templates-trigger { white-space:nowrap; }
+@media(max-width:700px) { .templates-trigger > span { display:none; } }
+
+@media (max-width:900px) {
+  .app-shell[data-document-mode="html"] { height:min(100dvh,var(--html-viewport-height,100dvh)); }
+  .app-shell[data-document-mode="html"][data-html-short-viewport="true"]:not(.is-focus-mode) {
+    --header-height:44px;
+    grid-template-areas:"header" "tabs" "workspace";
+    grid-template-rows:44px 36px minmax(0,1fr);
+  }
+  .app-shell[data-document-mode="html"][data-html-short-viewport="true"] :is(.workspace-toolbar,.status-bar,.activity-rail) { display:none; }
+  .app-shell[data-document-mode="html"][data-html-short-viewport="true"] .mobile-view-tabs { min-height:36px; }
+  .app-shell[data-document-mode="html"][data-html-short-viewport="true"] .mobile-view-tabs button { min-height:36px; }
 }

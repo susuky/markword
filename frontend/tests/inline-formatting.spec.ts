@@ -161,7 +161,7 @@ test('clicking inline code edits its text, preserves literal backticks, and save
 test('mobile selection tools stay in the viewport and composition does not format text', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await start(page, '# 中文\n\n選取中文，調整格式。\n')
-  await page.getByRole('tab', { name: 'Preview', exact: true }).click()
+  await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   const paragraph = page.locator('.markdown-body > p')
   await select(paragraph, 0, 4)
   const toolbar = page.getByRole('toolbar', { name: 'Text formatting' })

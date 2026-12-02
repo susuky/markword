@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify'
 import { collectHtmlBlocks, getHtmlBlockId } from './htmlBlocks'
+import { mergeTextEdit } from './textChanges'
 
 export { getHtmlBlockId, getHtmlBlockLabel } from './htmlBlocks'
 
@@ -8,20 +9,34 @@ const LINK_ATTRIBUTE = 'data-markword-edit-link'
 const BLOCK_ATTRIBUTE = 'data-markword-edit-block'
 const SOURCE_ATTRIBUTE = 'data-markword-source-id'
 const CONTROL_ATTRIBUTE = 'data-markword-edit-control'
+export const RICH_ATTRIBUTE = 'data-markword-edit-rich'
+export const ORIGIN_ATTRIBUTE = 'data-markword-edit-origin'
 const NON_TEXT = 'script, style, noscript, textarea, select, svg, math, iframe, object, template'
 
-export function serializeHtml(document: Document) {
+const sourceFormats = new WeakMap<Document, { source: string; normalized: string }>()
+
+function serializeDocument(document: Document) {
   return Array.from(document.childNodes, (node) => node.nodeType === Node.ELEMENT_NODE
     ? (node as Element).outerHTML
     : new XMLSerializer().serializeToString(node)).join('\n')
 }
 
-export function createHtmlEditingDocument(source: string, snapshot?: { html: string; dynamicIds: string[] }) {
+export function serializeHtml(document: Document) {
+  const next = serializeDocument(document)
+  const format = sourceFormats.get(document)
+  return format ? mergeTextEdit(format.normalized, next, format.source) : next
+}
+
+export function createHtmlEditingDocument(source: string, snapshot?: { html: string; dynamicIds: string[] }, resolvedSource?: string) {
   const original = new DOMParser().parseFromString(source, 'text/html')
-  const preview = snapshot ? new DOMParser().parseFromString(snapshot.html, 'text/html') : original.cloneNode(true) as Document
+  // Complete imported documents keep their original tag/doctype spelling.
+  // Avoiding unrelated normalization also keeps independent tab edits disjoint.
+  if (/<html[\s>]/i.test(source)) sourceFormats.set(original, { source, normalized: serializeDocument(original) })
+  const preview = snapshot || resolvedSource ? new DOMParser().parseFromString(snapshot?.html ?? resolvedSource!, 'text/html') : original.cloneNode(true) as Document
   const texts = new Map<string, Text>()
   const links = new Map<string, HTMLAnchorElement>()
   const controls = new Map<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>()
+  const richElements = new Map<string, HTMLElement>()
   const originals = new Map(Array.from([original.body, ...original.body.querySelectorAll<HTMLElement>('*')], (element) => [getHtmlBlockId(element), element]))
   const dynamicIds = new Set(snapshot?.dynamicIds ?? [])
   if (!snapshot) [preview.body, ...preview.body.querySelectorAll('*')].forEach((element) => element.setAttribute(SOURCE_ATTRIBUTE, getHtmlBlockId(element)))
@@ -59,6 +74,19 @@ export function createHtmlEditingDocument(source: string, snapshot?: { html: str
       element.removeAttribute('disabled')
     }
     if (element.closest(NON_TEXT) || dynamicIds.has(id!)) return
+    if (element.matches('p, h1, h2, h3, h4, h5, h6, li, th, td, figcaption, summary, blockquote') && !element.textContent?.trim() && Array.from(element.children).every(child => child.matches('input[type=checkbox], br'))) {
+      // An empty paragraph still needs a real editing target, including after reload.
+      const node = sourceElement.ownerDocument.createTextNode('')
+      sourceElement.append(node)
+      const textId = String(texts.size)
+      texts.set(textId, node)
+      const editable = preview.createElement('markword-edit-text')
+      editable.setAttribute(TEXT_ATTRIBUTE, textId)
+      editable.setAttribute('contenteditable', 'plaintext-only')
+      editable.setAttribute('data-markword-empty', '')
+      element.append(editable)
+      return
+    }
     Array.from(element.childNodes).forEach((copy, index) => {
       const node = sourceElement.childNodes[index]
       if (copy.nodeType !== Node.TEXT_NODE || node?.nodeType !== Node.TEXT_NODE || !copy.textContent?.trim() || node.textContent !== copy.textContent) return
@@ -71,6 +99,31 @@ export function createHtmlEditingDocument(source: string, snapshot?: { html: str
       copy.replaceWith(editable)
     })
   })
+  // Inline runs share one editing host, while the individual markers continue
+  // to support direct text edits in arbitrary imported HTML.
+  const leafSelector = 'p,h1,h2,h3,h4,h5,h6,li,th,td,figcaption,summary,blockquote,dt,dd,div'
+  const nestedContent = 'p,h1,h2,h3,h4,h5,h6,div,section,article,aside,ul,ol,li,table,blockquote,figure,details,script,style,textarea,select,button,svg,math,canvas,iframe,object,video,audio'
+  for (const element of preview.querySelectorAll<HTMLElement>(leafSelector)) {
+    const id = sourceId(element)
+    const originalElement = id === null ? undefined : originals.get(id)
+    if (!originalElement || element.closest('[data-markword-visual], [hidden], [aria-hidden="true"]') || element.querySelector(nestedContent)) continue
+    if (element.matches('div') && !element.textContent?.trim()) continue
+    if (dynamicIds.has(id!) || Array.from(element.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).some(child => dynamicIds.has(sourceId(child)!))) continue
+    if (element.querySelector('input:not([type=checkbox])')) continue
+    richElements.set(id!, originalElement)
+    element.setAttribute(RICH_ATTRIBUTE, id!)
+    element.setAttribute('contenteditable', 'true')
+    element.querySelectorAll<HTMLElement>(`[${TEXT_ATTRIBUTE}]`).forEach(field => {
+      field.setAttribute('contenteditable', 'true')
+      field.setAttribute('tabindex', '-1')
+    })
+    element.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`).forEach(child => child.setAttribute(ORIGIN_ATTRIBUTE, sourceId(child)!))
+    if (originalElement.lastChild?.nodeName === 'BR') {
+      const trailing = preview.createElement('br')
+      trailing.setAttribute('data-markword-edit-break-placeholder', '')
+      element.append(trailing)
+    }
+  }
   preview.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`).forEach((element) => element.removeAttribute(SOURCE_ATTRIBUTE))
   preview.querySelectorAll('link').forEach((link) => { if (link.rel !== 'stylesheet') link.remove() })
   preview.querySelectorAll('input, textarea, select').forEach((element) => {
@@ -90,16 +143,16 @@ export function createHtmlEditingDocument(source: string, snapshot?: { html: str
   const rendered = new DOMParser().parseFromString(safe, 'text/html')
   const policy = rendered.createElement('meta')
   policy.httpEquiv = 'Content-Security-Policy'
-  policy.content = "default-src 'none'; style-src 'unsafe-inline' https: http:; img-src data: blob: https: http:; font-src data: https: http:; media-src data: blob: https: http:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
+  policy.content = "default-src 'none'; style-src 'unsafe-inline' data: https: http:; img-src data: blob: https: http:; font-src data: https: http:; media-src data: blob: https: http:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
   rendered.head.prepend(policy)
   const viewport = rendered.createElement('meta')
   viewport.name = 'viewport'
   viewport.content = 'width=device-width, initial-scale=1'
   rendered.head.append(viewport)
   const editingStyle = rendered.createElement('style')
-  editingStyle.textContent = `[${TEXT_ATTRIBUTE}]{cursor:text;min-width:.5em}[${TEXT_ATTRIBUTE}]:hover{outline:1px dashed #167469;outline-offset:3px}[${TEXT_ATTRIBUTE}]:focus{outline:2px solid #167469;outline-offset:3px}[${LINK_ATTRIBUTE}]{cursor:text}`
+  editingStyle.textContent = `[${TEXT_ATTRIBUTE}]{cursor:text;min-width:.5em;white-space:pre-wrap}[${TEXT_ATTRIBUTE}]:hover{outline:1px dashed #167469;outline-offset:3px}[${TEXT_ATTRIBUTE}]:focus{outline:2px solid #167469;outline-offset:3px}[${LINK_ATTRIBUTE}]{cursor:text}[data-markword-empty]{display:inline-block;min-width:1.5em;min-height:1em;vertical-align:baseline}@media(max-width:720px){p>[data-markword-empty]{display:block;min-height:44px;border-bottom:1px solid #c8d4ce}p:focus-within>[data-markword-empty]{border-color:transparent}}`
   rendered.head.append(editingStyle)
-  return { original, texts, links, controls, dynamicIds, elements, blocks, preview: '<!doctype html>\n' + rendered.documentElement.outerHTML }
+  return { original, texts, links, controls, richElements, sourceElements: originals, dynamicIds, elements, blocks, preview: '<!doctype html>\n' + rendered.documentElement.outerHTML }
 }
 
 export function createStaticHtml(source: string) {

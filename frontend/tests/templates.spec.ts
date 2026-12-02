@@ -1,0 +1,42 @@
+import { expect, test } from './shared-workspace-fixture'
+
+test('a template opens as a new editable note and preserves the previous document', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'Original.md', mimeType: 'text/markdown', buffer: Buffer.from('# Original note\n\nKeep this writing.') })
+  await page.getByRole('button', { name: 'Templates', exact: true }).first().click()
+  const picker = page.getByRole('dialog', { name: 'Templates', exact: true })
+  await expect(picker.getByRole('button', { name: 'Class notes', exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('templates-desktop.png') })
+  await picker.getByRole('button', { name: 'Class notes', exact: true }).click()
+  const preview = page.frameLocator('iframe[title="HTML page preview"]')
+  await expect(preview.locator('h1')).toHaveText('Class notes')
+  await expect(preview.locator('.mw-note-columns')).toBeVisible()
+  await preview.locator('h1 [contenteditable]').fill('History — Industrial Revolution')
+  await preview.locator('.mw-note-callout p [contenteditable]').fill('Steam power changed production and transport.')
+  await preview.locator('input[type=checkbox]').first().check()
+  await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  await page.reload()
+  await expect(preview.locator('h1')).toHaveText('History — Industrial Revolution')
+  await expect(preview.locator('.mw-note-callout')).toContainText('Steam power')
+  await expect(preview.locator('input[type=checkbox]').first()).toBeChecked()
+  const panel = page.getByRole('complementary', { name: 'Documents', exact: true })
+  if (!await panel.isVisible()) await page.locator('.activity-rail').getByRole('button', { name: 'Documents', exact: true }).click()
+  await panel.locator('.document-list__open').filter({ has: page.getByText('Original note', { exact: true }) }).click()
+  await expect(page.locator('.markdown-body')).toContainText('Keep this writing.')
+})
+
+test('every humanities template has editable structure and fits a phone', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  for (const name of ['Comparison', 'Reading notes', 'Study plan', 'Essay outline']) {
+    await page.getByRole('button', { name: 'Templates', exact: true }).first().click()
+    await page.getByRole('dialog', { name: 'Templates', exact: true }).getByRole('button', { name, exact: true }).click()
+    const preview = page.frameLocator('iframe[title="HTML page preview"]')
+    await expect(preview.locator('h1')).toHaveText(name)
+    await expect(preview.locator('[contenteditable]').first()).toBeEditable()
+    expect(await preview.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  await page.screenshot({ path: testInfo.outputPath('template-mobile.png') })
+})
