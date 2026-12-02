@@ -49,6 +49,7 @@ export function documentHeadingTitle(source: string, mode?: DocumentMode) {
   const html = mode === 'html' || (!mode && /^\s*(?:<!doctype\s+html|<(?:html|head|body|main|article|section|div|h[1-6])(?:\s|>))/i.test(source))
   if (html) {
     const document = readableHtml(source)
+    document.querySelectorAll('br').forEach(node => node.replaceWith(' '))
     return (document.body.querySelector('h1')?.textContent || document.querySelector('title')?.textContent
       || document.body.querySelector('h2, h3, h4, h5, h6')?.textContent)?.replace(/\s+/g, ' ').trim()
   }

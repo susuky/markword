@@ -44,9 +44,12 @@ export function getHtmlBlockLabel(element: Element): string {
   let text = element.getAttribute('aria-label') || (element.matches('img, picture') ? image?.getAttribute('alt') : '') || ''
   if (!text) {
     const content = element.querySelector('h1, h2, h3, h4, h5, h6') ?? element
-    const walker = element.ownerDocument.createTreeWalker(content, 4)
+    const walker = element.ownerDocument.createTreeWalker(content, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
     while (text.length < 64 && walker.nextNode()) {
-      if (walker.currentNode.parentElement && isVisibleContent(walker.currentNode.parentElement)) text += walker.currentNode.textContent || ''
+      const node = walker.currentNode
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if ((node as Element).tagName === 'BR' && isVisibleContent(node as Element)) text += ' '
+      } else if (node.parentElement && isVisibleContent(node.parentElement)) text += node.textContent || ''
     }
   }
   return text.replace(/\s+/g, ' ').trim().slice(0, 64) || element.getAttribute('id') || element.tagName.toLowerCase()
