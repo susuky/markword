@@ -1,8 +1,10 @@
 import { getHtmlBlockId } from './htmlBlocks'
 
-export type HtmlRenderSnapshot = { html: string; dynamicIds: string[]; interacted?: boolean; editedTextIds?: string[] }
+export type HtmlRuntimeFocus = { id?: string; key?: string; source?: string; control: number; from: number | null; to: number | null; direction?: 'forward' | 'backward' | 'none'; scrollTop: number; scrollLeft: number; scrollX: number; scrollY: number }
+export type HtmlRenderSnapshot = { html: string; dynamicIds: string[]; interacted?: boolean; editedTextIds?: string[]; focus?: HtmlRuntimeFocus }
 
 const CHANNEL = 'markword-html-runtime'
+const CAPTURE_TIMEOUT = 3000
 const SOURCE_ATTRIBUTE = 'data-markword-source-id'
 const RUNTIME_ATTRIBUTE = 'data-markword-runtime'
 const SCRIPT_ATTRIBUTE = 'data-markword-runtime-script'
@@ -24,7 +26,7 @@ function scriptString(value: string) {
   return JSON.stringify(value).replace(/</g, '\\u003c')
 }
 
-function runtimeDocument(source: string) {
+function runtimeDocument(source: string, settleAnimations: boolean) {
   const document = new DOMParser().parseFromString(source, 'text/html')
   ;[document.body, ...document.body.querySelectorAll('*')].forEach((element) => element.setAttribute(SOURCE_ATTRIBUTE, getHtmlBlockId(element)))
   document.querySelectorAll('base, iframe, object, embed, meta[http-equiv]').forEach((element) => element.remove())
@@ -58,6 +60,22 @@ function runtimeDocument(source: string) {
     let timer;
     let loaded = false;
     let interacted = false;
+    const settleAnimations = ${settleAnimations};
+    const animationFrames = new Set();
+    let renderDeadline = Infinity;
+    if (settleAnimations) {
+      const requestFrame = window.requestAnimationFrame.bind(window);
+      const cancelFrame = window.cancelAnimationFrame.bind(window);
+      window.requestAnimationFrame = callback => {
+        const id = requestFrame(time => {
+          animationFrames.delete(id);
+          try { callback(time); } finally { schedule(); }
+        });
+        animationFrames.add(id);
+        return id;
+      };
+      window.cancelAnimationFrame = id => { cancelFrame(id); animationFrames.delete(id); schedule(); };
+    }
     const isRuntimeNode = node => node.nodeType === 1 && (node.tagName === 'SCRIPT' || node.hasAttribute(runtimeAttribute));
     const record = records => {
       for (const mutation of records) {
@@ -100,9 +118,21 @@ function runtimeDocument(source: string) {
         element.removeAttribute(scriptAttribute);
         element.removeAttribute(scriptTypeAttribute);
       });
-      send({ channel, kind: 'snapshot', html: '<!doctype html>\\n' + copy.outerHTML, dynamicIds: [...dynamicIds], editedTextIds: [...editedTextIds], interacted, requestId }, '*');
+      const active = document.activeElement;
+      const focus = active?.matches('input:not([type=file]):not([type=password]), textarea, select') ? {
+        id: active.id || undefined, key: active.getAttribute('data-markword-saved-key') || undefined,
+        source: active.getAttribute(sourceAttribute) ?? undefined, control: [...liveControls].indexOf(active),
+        from: active.selectionStart ?? null, to: active.selectionEnd ?? null, direction: active.selectionDirection ?? undefined,
+        scrollTop: active.scrollTop, scrollLeft: active.scrollLeft, scrollX: window.scrollX, scrollY: window.scrollY
+      } : undefined;
+      send({ channel, kind: 'snapshot', html: '<!doctype html>\\n' + copy.outerHTML, dynamicIds: [...dynamicIds], editedTextIds: [...editedTextIds], interacted, requestId, focus }, '*');
     };
-    const schedule = () => { if (loaded) { clearTimeout(timer); timer = setTimeout(capture, 80); } };
+    const schedule = () => {
+      if (!loaded) return;
+      clearTimeout(timer);
+      const remaining = renderDeadline - performance.now();
+      timer = setTimeout(capture, settleAnimations && animationFrames.size ? Math.max(0, remaining) : 80);
+    };
     const observer = new MutationObserver(records => { record(records); schedule(); });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
     const interaction = () => {
@@ -123,7 +153,23 @@ function runtimeDocument(source: string) {
     document.addEventListener('click', interaction, true);
     document.addEventListener('reset', () => { interacted = true; setTimeout(capture, 0); }, true);
     window.addEventListener('message', event => {
-      if (event.source === parent && event.data?.channel === channel && event.data.kind === 'capture') capture(event.data.requestId);
+      if (event.source !== parent || event.data?.channel !== channel) return;
+      if (event.data.kind === 'capture') capture(event.data.requestId);
+      if (event.data.kind === 'focus' && event.data.focus) {
+        const saved = event.data.focus;
+        const target = (saved.id && document.getElementById(saved.id))
+          || (saved.key && document.querySelector('[data-markword-saved-key="' + CSS.escape(saved.key) + '"]'))
+          || (saved.source !== undefined && document.querySelector('[' + sourceAttribute + '="' + CSS.escape(saved.source) + '"]'))
+          || document.querySelectorAll('input, textarea, select')[saved.control];
+        if (!target?.matches('input:not([type=file]):not([type=password]), textarea, select')) return;
+        target.focus({ preventScroll: true });
+        if (saved.from !== null && target.selectionStart !== null && target.selectionStart !== undefined) {
+          target.setSelectionRange(saved.from, saved.to, saved.direction);
+        }
+        target.scrollTop = saved.scrollTop;
+        target.scrollLeft = saved.scrollLeft;
+        window.scrollTo(saved.scrollX, saved.scrollY);
+      }
     });
     document.addEventListener('submit', event => event.preventDefault(), true);
     document.addEventListener('click', event => {
@@ -134,7 +180,7 @@ function runtimeDocument(source: string) {
       event.preventDefault();
       if (event.message) send({ channel, kind: 'error', message: event.message }, '*');
     });
-    window.addEventListener('load', () => { loaded = true; schedule(); }, { once: true });
+    window.addEventListener('load', () => { loaded = true; renderDeadline = performance.now() + ${CAPTURE_TIMEOUT}; schedule(); }, { once: true });
     for (const placeholder of [...document.querySelectorAll('script[' + scriptAttribute + ']')]) {
       if (placeholder.getAttribute(scriptAttribute) === 'external') continue;
       const script = document.createElement('script');
@@ -149,12 +195,12 @@ function runtimeDocument(source: string) {
   return '<!doctype html>\n' + document.documentElement.outerHTML
 }
 
-export function createHtmlRuntimeDocument(source: string) {
+export function createHtmlRuntimeDocument(source: string, options: { settleAnimations?: boolean } = {}) {
   // The trusted parent policy also constrains navigations initiated by the opaque
   // child. Its own CSP cannot prevent a script from navigating its own frame.
   const wrapperPolicy = POLICY.replace("frame-src 'none'", 'frame-src about:')
   return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${wrapperPolicy}"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style></head><body><script>(() => {
-    const source = ${scriptString(runtimeDocument(source))};
+    const source = ${scriptString(runtimeDocument(source, options.settleAnimations === true))};
     const channel = ${scriptString(CHANNEL)};
     const frame = document.createElement('iframe');
     frame.title = 'HTML runtime document';
@@ -163,7 +209,7 @@ export function createHtmlRuntimeDocument(source: string) {
     let sequence = 0;
     let checkTimer;
     window.addEventListener('message', event => {
-      if (event.source === parent && event.data?.channel === channel && event.data.kind === 'capture') {
+      if (event.source === parent && event.data?.channel === channel && ['capture', 'focus'].includes(event.data.kind)) {
         frame.contentWindow.postMessage(event.data, '*');
         return;
       }
@@ -196,13 +242,17 @@ export function subscribeHtmlRuntime(
     if (message.kind !== 'snapshot' || typeof message.html !== 'string' || !Array.isArray(message.dynamicIds) || !message.dynamicIds.every((id: unknown) => typeof id === 'string')) return
     received = true
     window.clearTimeout(timeout)
-    onSnapshot({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [] })
+    onSnapshot({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [], focus: message.focus })
   }
   window.addEventListener('message', receive)
   return () => {
     window.clearTimeout(timeout)
     window.removeEventListener('message', receive)
   }
+}
+
+export function restoreHtmlRuntimeFocus(frame: HTMLIFrameElement, focus: HtmlRuntimeFocus) {
+  frame.contentWindow?.postMessage({ channel: CHANNEL, kind: 'focus', focus }, '*')
 }
 
 let captureSequence = 0
@@ -216,9 +266,9 @@ export function captureHtmlRuntime(frame: HTMLIFrameElement): Promise<HtmlRender
       const message = event.data
       if (typeof message.html !== 'string' || !Array.isArray(message.dynamicIds) || !message.dynamicIds.every((id: unknown) => typeof id === 'string')) return
       cleanup()
-      resolve({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [] })
+      resolve({ html: message.html, dynamicIds: message.dynamicIds, interacted: message.interacted === true, editedTextIds: Array.isArray(message.editedTextIds) ? message.editedTextIds.filter((id: unknown) => typeof id === 'string') : [], focus: message.focus })
     }
-    const timeout = window.setTimeout(() => { cleanup(); reject(new Error('Could not read the current page state. Try saving again.')) }, 3000)
+    const timeout = window.setTimeout(() => { cleanup(); reject(new Error('Could not read the current page state. Try saving again.')) }, CAPTURE_TIMEOUT)
     window.addEventListener('message', receive)
     frame.contentWindow?.postMessage({ channel: CHANNEL, kind: 'capture', requestId }, '*')
   })
@@ -233,8 +283,10 @@ export function renderHtmlDocument(source: string, signal?: AbortSignal): Promis
     // Configure the detached frame so an initial about:blank navigation cannot race srcdoc.
     frame.setAttribute('sandbox', 'allow-scripts')
     frame.referrerPolicy = 'no-referrer'
-    frame.srcdoc = createHtmlRuntimeDocument(source)
-    frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1280px;height:900px;border:0;pointer-events:none'
+    frame.srcdoc = createHtmlRuntimeDocument(source, { settleAnimations: true })
+    // Offscreen frames pause requestAnimationFrame in Chromium. Keep the render
+    // surface in the viewport without displaying it or intercepting input.
+    frame.style.cssText = 'position:fixed;left:0;top:0;width:1280px;max-width:100vw;height:900px;max-height:100dvh;border:0;opacity:0;z-index:-1;pointer-events:none'
     const cleanup = () => { dispose(); frame.remove(); signal?.removeEventListener('abort', abort) }
     const abort = () => { cleanup(); reject(new DOMException('Aborted', 'AbortError')) }
     const dispose = subscribeHtmlRuntime(frame, snapshot => { cleanup(); resolve(snapshot) }, (message, fatal) => {
