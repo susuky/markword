@@ -33,9 +33,9 @@ test('table settings preserve the canvas and stay usable with a short mobile vie
   await frame.locator('td').first().tap()
   if (!await settings.isVisible()) await page.getByRole('button', { name: 'Block settings', exact: true }).tap()
   await expect(settings).toBeVisible()
-  expect((await canvas.boundingBox())!.height).toBeGreaterThanOrEqual(190)
+  expect((await canvas.boundingBox())!.height).toBeGreaterThanOrEqual(270)
   expect((await settings.boundingBox())!.height).toBeGreaterThanOrEqual(120)
-  console.log('mobile 360x640', { canvas: (await canvas.boundingBox())!.height, settings: (await settings.boundingBox())!.height })
+  expect((await canvas.boundingBox())!.height).toBeGreaterThan((await settings.boundingBox())!.height * 1.5)
   await expect(settings.getByRole('button', { name: 'Add row', exact: true })).toBeInViewport()
   await settings.getByRole('button', { name: 'Add row', exact: true }).tap()
   await expect(frame.locator('tr')).toHaveCount(3)
@@ -53,10 +53,10 @@ test('table settings preserve the canvas and stay usable with a short mobile vie
   await page.screenshot({ path: testInfo.outputPath('mobile-table-360x640.png') })
 
   await page.setViewportSize({ width: 360, height: 390 })
-  await expect(page.locator('.app-shell')).toHaveAttribute('data-html-short-viewport', 'true')
-  expect((await canvas.boundingBox())!.height).toBeGreaterThanOrEqual(140)
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-short-viewport', 'true')
+  expect((await canvas.boundingBox())!.height).toBeGreaterThanOrEqual(185)
   expect((await settings.boundingBox())!.height).toBeGreaterThanOrEqual(100)
-  console.log('mobile 360x390', { canvas: (await canvas.boundingBox())!.height, settings: (await settings.boundingBox())!.height })
+  expect((await page.locator('.app-shell').boundingBox())!.height).toBe(390)
   await settings.getByRole('button', { name: 'Add row', exact: true }).tap()
   await expect(frame.locator('tr')).toHaveCount(4)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
@@ -100,9 +100,9 @@ test('the keyboard viewport keeps table settings and a usable canvas in view', a
     Object.defineProperty(window.visualViewport, 'height', { configurable: true, value: 390 })
     window.visualViewport!.dispatchEvent(new Event('resize'))
   })
-  await expect(page.locator('.app-shell')).toHaveAttribute('data-html-short-viewport', 'true')
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-short-viewport', 'true')
   expect((await page.locator('.app-shell').boundingBox())!.height).toBe(390)
-  expect((await page.locator('iframe[title="HTML page preview"]').boundingBox())!.height).toBeGreaterThanOrEqual(140)
+  expect((await page.locator('iframe[title="HTML page preview"]').boundingBox())!.height).toBeGreaterThanOrEqual(185)
   expect((await settings.boundingBox())!.height).toBeGreaterThanOrEqual(100)
   await settings.getByRole('button', { name: 'Add row', exact: true }).tap()
   await expect(frame.locator('tr')).toHaveCount(3)
@@ -120,4 +120,40 @@ test('opening table settings keeps the selected bottom row visible', async ({ pa
   const settings = page.getByRole('complementary', { name: 'Block settings', exact: true })
   if (!await settings.isVisible()) await page.getByRole('button', { name: 'Block settings', exact: true }).tap()
   await expect(last).toBeInViewport()
+})
+
+
+test('mobile tools share a row with the writing tabs and open the requested action', async ({ page }) => {
+  const mode = page.getByRole('combobox', { name: 'Document mode', exact: true })
+  const tabs = page.getByRole('tablist', { name: 'Source and writing', exact: true })
+  const tools = page.getByRole('button', { name: 'More tools', exact: true })
+  const modeBox = (await mode.boundingBox())!
+  const tabsBox = (await tabs.boundingBox())!
+  expect(Math.abs(modeBox.y - tabsBox.y)).toBeLessThan(6)
+  await expect(tools).toBeInViewport()
+  expect((await page.locator('iframe[title="HTML page preview"]').boundingBox())!.height).toBeGreaterThanOrEqual(380)
+  await tools.tap()
+  const menu = page.getByRole('dialog', { name: 'More tools', exact: true })
+  await expect(menu.getByRole('button', { name: 'Search document', exact: true })).toBeInViewport()
+  await menu.getByRole('button', { name: 'Templates', exact: true }).tap()
+  await expect(menu).toBeHidden()
+  await page.getByRole('button', { name: 'Close templates', exact: true }).tap()
+  await page.getByRole('button', { name: 'Documents', exact: true }).tap()
+  await expect(page.getByRole('complementary', { name: 'Documents', exact: true })).toBeVisible()
+})
+
+test('the keyboard viewport also keeps Markdown writing and mobile tools usable', async ({ page }) => {
+  await page.locator('input[type=file]').first().setInputFiles({
+    name: 'meeting.md', mimeType: 'text/markdown', buffer: Buffer.from('# Meeting notes\n\nKeep the document in view while typing.'),
+  })
+  await expect(page.getByRole('tab', { name: 'Write', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport, 'height', { configurable: true, value: 390 })
+    window.visualViewport!.dispatchEvent(new Event('resize'))
+  })
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-short-viewport', 'true')
+  expect((await page.locator('.app-shell').boundingBox())!.height).toBe(390)
+  expect((await page.locator('.pane--preview').boundingBox())!.height).toBeGreaterThanOrEqual(280)
+  await expect(page.getByRole('button', { name: 'More tools', exact: true })).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
 })

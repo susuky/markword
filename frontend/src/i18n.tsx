@@ -818,6 +818,7 @@ const ZH_TW: Record<string, string> = {
   "Apply": "套用",
   "Templates": "範本",
   "Close templates": "關閉範本",
+  "More tools": "更多工具",
 }
 
 let activeLocale: Locale = 'en'

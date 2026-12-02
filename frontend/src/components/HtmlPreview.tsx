@@ -175,24 +175,7 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
   useImperativeHandle(ref, () => ({ flush: flushRuntime }))
 
 
-  useEffect(() => {
-    const shell = frameRef.current?.closest<HTMLElement>('.app-shell')
-    if (!shell) return
-    const updateViewport = () => {
-      const height = window.visualViewport?.height ?? window.innerHeight
-      shell.style.setProperty('--html-viewport-height', `${height}px`)
-      shell.dataset.htmlShortViewport = String(height < 500)
-    }
-    updateViewport()
-    window.addEventListener('resize', updateViewport)
-    window.visualViewport?.addEventListener('resize', updateViewport)
-    return () => {
-      window.removeEventListener('resize', updateViewport)
-      window.visualViewport?.removeEventListener('resize', updateViewport)
-      shell.style.removeProperty('--html-viewport-height')
-      delete shell.dataset.htmlShortViewport
-    }
-  }, [])
+
 
 
   const select = useCallback((id: string | null, scroll = false, openSettings = true) => {

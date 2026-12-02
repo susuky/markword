@@ -221,6 +221,25 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   currentDocumentRef.current = { markdown, mode, theme, importSummary: importSummaryData, name }
   const activeLineRef = useRef(1)
   const workspaceRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const shell = workspaceRef.current?.closest<HTMLElement>('.app-shell')
+    if (!shell) return
+    const updateViewport = () => {
+      const height = window.visualViewport?.height ?? window.innerHeight
+      shell.style.setProperty('--editor-viewport-height', `${height}px`)
+      shell.dataset.shortViewport = String(height < 500)
+    }
+    updateViewport()
+    window.addEventListener('resize', updateViewport)
+    window.visualViewport?.addEventListener('resize', updateViewport)
+    return () => {
+      window.removeEventListener('resize', updateViewport)
+      window.visualViewport?.removeEventListener('resize', updateViewport)
+      shell.style.removeProperty('--editor-viewport-height')
+      delete shell.dataset.shortViewport
+    }
+  }, [hydrated])
+
   const editorRef = useRef<EditorHandle>(null)
   const previewRef = useRef<PreviewHandle>(null)
   const htmlPreviewRef = useRef<HtmlPreviewHandle>(null)
@@ -1185,6 +1204,29 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
         <select className="document-mode" aria-label={t('Document mode')} value={mode} disabled={documentBusy} onChange={(event) => void convertMode(normalizeDocumentMode(event.target.value))}>
           {(Object.keys(DOCUMENT_MODES) as DocumentMode[]).map((value) => <option key={value} value={value}>{t(DOCUMENT_MODES[value].label)}</option>)}
         </select>
+        <div className="mobile-view-tabs" role="tablist" aria-label={t(canHideSource ? 'Source and writing' : 'Editor and preview')} onKeyDown={(event) => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+          event.preventDefault()
+          const next = event.key === 'Home' ? 'editor' : event.key === 'End' ? 'preview' : mobileView === 'editor' ? 'preview' : 'editor'
+          setMobileView(next)
+          document.getElementById(`mobile-tab-${next}`)?.focus()
+        }}>
+          <button type="button" role="tab" id="mobile-tab-editor" aria-controls="workspace-editor" tabIndex={mobileView === 'editor' ? 0 : -1} aria-selected={mobileView === 'editor'} className={mobileView === 'editor' ? 'is-active' : ''} onClick={() => setMobileView('editor')}><FileText size={15} />{t(canHideSource ? 'Source' : 'Editor')}</button>
+          <button type="button" role="tab" id="mobile-tab-preview" aria-controls="workspace-preview" tabIndex={mobileView === 'preview' ? 0 : -1} aria-selected={mobileView === 'preview'} className={mobileView === 'preview' ? 'is-active' : ''} onClick={() => setMobileView('preview')}><Eye size={15} />{t(canHideSource ? 'Write' : 'Preview')}</button>
+        </div>
+        <div className="mobile-tool-menu">
+          <ToolbarMenu label={t('More tools')} trigger={<Ellipsis size={19} aria-hidden="true" />}>
+            {(close) => <div className="mobile-tool-panel" role="dialog" aria-label={t('More tools')}>
+              <button type="button" onClick={() => { close(); commandActions.find(action => action.id === 'search')?.run() }}><Search size={17} />{t('Search document')}</button>
+              {visualEditing && <button type="button" onClick={() => { close(); previewRef.current?.addBlock() }}><Plus size={17} />{t('Add content')}</button>}
+              <button type="button" onClick={() => { close(); setTemplatesOpen(true) }}><LayoutTemplate size={17} />{t('Templates')}</button>
+              <button type="button" onClick={() => { close(); editorRef.current?.undo() }}><Undo2 size={17} />{t('Undo')}</button>
+              <button type="button" onClick={() => { close(); editorRef.current?.redo() }}><Redo2 size={17} />{t('Redo')}</button>
+              <button type="button" onClick={() => { close(); enterFocus() }}><Maximize2 size={17} />{t('Toggle focus mode')}</button>
+              {mode !== 'html' && <PreviewSettings theme={theme} onThemeChange={setTheme} markdownSize={previewTypography.markdownFontSize} mermaidSize={previewTypography.mermaidFontSize} onMarkdownSizeChange={setMarkdownFontSize} onMermaidSizeChange={setMermaidFontSize} onReset={resetPreviewFontSizes} />}
+            </div>}
+          </ToolbarMenu>
+        </div>
         {canHideSource ? <div className="view-mode-switch" role="group" aria-label={t('Editor layout')}>
           <button className={`view-mode-trigger ${!showVisualSource ? 'is-active' : ''}`} type="button" onClick={() => { if (showVisualSource) toggleSource() }} aria-pressed={!showVisualSource} aria-label={t('Write')} title={t('Single-page editing')}><FileText size={15} aria-hidden="true" /><span>{t('Write')}</span></button>
           <button className={`view-mode-trigger ${showVisualSource ? 'is-active' : ''}`} type="button" onClick={() => { if (!showVisualSource) toggleSource() }} aria-pressed={showVisualSource} aria-label={t('Split')} title={t('Split editing')}><PanelsTopLeft size={15} aria-hidden="true" /><span>{t('Split')}</span></button>
@@ -1210,17 +1252,6 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
             </>}
           </div>
       </nav>
-
-      <div className="mobile-view-tabs" role="tablist" aria-label={t(canHideSource ? 'Source and writing' : 'Editor and preview')} onKeyDown={(event) => {
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-        event.preventDefault()
-        const next = event.key === 'Home' ? 'editor' : event.key === 'End' ? 'preview' : mobileView === 'editor' ? 'preview' : 'editor'
-        setMobileView(next)
-        document.getElementById(`mobile-tab-${next}`)?.focus()
-      }}>
-        <button type="button" role="tab" id="mobile-tab-editor" aria-controls="workspace-editor" tabIndex={mobileView === 'editor' ? 0 : -1} aria-selected={mobileView === 'editor'} className={mobileView === 'editor' ? 'is-active' : ''} onClick={() => setMobileView('editor')}><FileText size={15} />{t(canHideSource ? 'Source' : 'Editor')}</button>
-        <button type="button" role="tab" id="mobile-tab-preview" aria-controls="workspace-preview" tabIndex={mobileView === 'preview' ? 0 : -1} aria-selected={mobileView === 'preview'} className={mobileView === 'preview' ? 'is-active' : ''} onClick={() => setMobileView('preview')}><Eye size={15} />{t(canHideSource ? 'Write' : 'Preview')}</button>
-      </div>
 
       <section
         className={`workspace productivity-workspace ${mobileOutlineOpen ? 'has-mobile-outline' : ''} mobile-view-${mobileView} ${dragActive ? 'is-drag-active' : ''}`}

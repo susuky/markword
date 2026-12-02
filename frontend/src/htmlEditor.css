@@ -133,7 +133,7 @@
 /* The canvas keeps the larger share while the settings remain scrollable. */
 @container html-editor (max-width:640px) {
   .html-preview-pane[data-settings-open=true] > .html-text-tools { display:none; }
-  .html-workbench.has-settings, .html-workbench.is-interactive.has-settings { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,3fr) minmax(112px,2fr); overflow:hidden; }
+  .html-workbench.has-settings, .html-workbench.is-interactive.has-settings { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,5fr) minmax(112px,3fr); overflow:hidden; }
   .html-block-settings, .html-data-panel { height:auto; max-height:none; min-height:0; overscroll-behavior:contain; }
   .html-block-settings[data-table=true] { display:flex; flex-direction:column; }
   .html-block-settings[data-table=true] > header { order:0; }
