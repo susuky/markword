@@ -22,6 +22,8 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from pycrdt import Doc, Map, Text
 
+from .html_runtime_state import merge_runtime_fields, saved_states
+
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
 DEFAULT_DATABASE = Path(__file__).resolve().parent.parent / "data" / "markword.sqlite3"
@@ -207,7 +209,7 @@ def put_draft(connection: sqlite3.Connection, draft: dict) -> None:
 
 
 def collaboration_document(connection: sqlite3.Connection, draft: dict) -> Doc:
-    document = Doc({"content": Text(), "metadata": Map()})
+    document = Doc({"content": Text(), "metadata": Map(), "htmlRuntime": Map()})
     row = connection.execute(
         "SELECT state FROM collaboration WHERE document_id = ?", (draft["id"],),
     ).fetchone()
@@ -221,6 +223,7 @@ def collaboration_document(connection: sqlite3.Connection, draft: dict) -> Doc:
                 filename = metadata["filename"] if isinstance(metadata.get("filename"), str) else "page.html"
                 metadata.update(mode="html", name=metadata.get("name") or re.sub(r"\.html?$", "", filename, flags=re.IGNORECASE))
             document["metadata"].update(metadata)
+            document["htmlRuntime"].update({key: encoded(value) for key, value in saved_states(draft["content"]).items()})
     else:
         document.apply_update(row["state"])
     return document
@@ -235,6 +238,30 @@ def put_collaboration(connection: sqlite3.Connection, document_id: str, document
     )
 
 
+def replace_collaboration_content(text: Text, content: str) -> None:
+    previous = str(text)
+    if previous != content:
+        # pycrdt indexes UTF-8 bytes; Python's diff indexes Unicode characters.
+        # Work backwards so every offset still refers to the original text.
+        offsets = [0]
+        for character in previous:
+            offsets.append(offsets[-1] + len(character.encode("utf-8")))
+        common_start, previous_end, next_end = 0, len(previous), len(content)
+        while common_start < min(previous_end, next_end) and previous[common_start] == content[common_start]:
+            common_start += 1
+        while (previous_end > common_start and next_end > common_start
+               and previous[previous_end - 1] == content[next_end - 1]):
+            previous_end -= 1
+            next_end -= 1
+        changes = SequenceMatcher(None, previous[common_start:previous_end],
+                                  content[common_start:next_end], autojunk=False).get_opcodes()
+        for operation, start, end, new_start, new_end in reversed(changes):
+            if operation != "equal":
+                text[offsets[common_start + start]:offsets[common_start + end]] = (
+                    content[common_start + new_start:common_start + new_end]
+                )
+
+
 def update_collaboration(connection: sqlite3.Connection, draft: dict) -> None:
     if connection.execute(
         "SELECT 1 FROM collaboration WHERE document_id = ?", (draft["id"],),
@@ -242,30 +269,16 @@ def update_collaboration(connection: sqlite3.Connection, draft: dict) -> None:
         return
     document = collaboration_document(connection, draft)
     text = document["content"]
-    previous = str(text)
     metadata = document["metadata"]
     with document.transaction():
-        if previous != draft["content"]:
-            # pycrdt indexes UTF-8 bytes; Python's diff indexes Unicode characters.
-            # Work backwards so every offset still refers to the original text.
-            offsets = [0]
-            for character in previous:
-                offsets.append(offsets[-1] + len(character.encode("utf-8")))
-            content = draft["content"]
-            common_start, previous_end, next_end = 0, len(previous), len(content)
-            while common_start < min(previous_end, next_end) and previous[common_start] == content[common_start]:
-                common_start += 1
-            while (previous_end > common_start and next_end > common_start
-                   and previous[previous_end - 1] == content[next_end - 1]):
-                previous_end -= 1
-                next_end -= 1
-            changes = SequenceMatcher(None, previous[common_start:previous_end],
-                                      content[common_start:next_end], autojunk=False).get_opcodes()
-            for operation, start, end, new_start, new_end in reversed(changes):
-                if operation != "equal":
-                    text[offsets[common_start + start]:offsets[common_start + end]] = (
-                        content[common_start + new_start:common_start + new_end]
-                    )
+        replace_collaboration_content(text, draft["content"])
+        runtime = document["htmlRuntime"]
+        next_states = saved_states(draft["content"])
+        for key in list(runtime):
+            if key not in next_states:
+                runtime[key] = None
+        for key, value in next_states.items():
+            runtime[key] = encoded(value)
         for key in list(metadata):
             if key not in draft["metadata"]:
                 del metadata[key]
@@ -401,12 +414,17 @@ def sync_draft(document_id: str, payload: SyncDraft) -> dict:
         try:
             if update is not None:
                 document.apply_update(update)
-            if set(document.keys()) != {"content", "metadata"}:
+            if set(document.keys()) != {"content", "metadata", "htmlRuntime"}:
                 raise ValueError("Unknown document fields")
             if any(not isinstance(part, str) for part, _ in document["content"].diff()):
                 raise ValueError("The document must contain plain text")
+            content = str(document["content"])
+            if document["metadata"].get("mode") == "html":
+                content = merge_runtime_fields(content, document["htmlRuntime"].to_py(), draft["content"])
+                with document.transaction():
+                    replace_collaboration_content(document["content"], content)
             merged = SaveDraft.model_validate({
-                "content": str(document["content"]), "metadata": document["metadata"].to_py(),
+                "content": content, "metadata": document["metadata"].to_py(),
                 "expectedVersion": draft["version"],
             }, strict=True)
             encoded(merged.metadata)

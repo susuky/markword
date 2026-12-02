@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import { ChangeSet, type ChangeSpec } from '@codemirror/state'
 import { textChanges } from './textChanges'
+import { htmlRuntimeStateChanges } from './htmlRuntimeState'
 import type { DraftMetadata, StoredDraft } from './storage'
 
 interface SyncMessage {
@@ -34,6 +35,7 @@ export class SharedDraftSession {
   private readonly doc = new Y.Doc()
   private readonly text = this.doc.getText('content')
   private readonly metadata = this.doc.getMap('metadata')
+  private readonly htmlRuntime = this.doc.getMap<string | null>('htmlRuntime')
   private readonly prefix: string
   private readonly pendingKey: string
   private readonly recovered = new Map<string, string>()
@@ -81,6 +83,7 @@ export class SharedDraftSession {
     // CodeMirror normalizes imported CRLF/CR line endings to LF. Its offsets
     // describe that normalized source until the first edit saves it.
     const changes = editorChanges && editorSource === previous ? editorChanges : textChanges(previous, content)
+    const runtimeChanges = metadata.mode === 'html' ? htmlRuntimeStateChanges(previous, content) : new Map<string, string | null>()
     const changedMetadata = Object.entries(metadata).filter(([key, value]) => this.metadata.get(key) !== value)
     if (changes.empty && !changedMetadata.length) return false
     this.doc.transact(() => {
@@ -92,6 +95,7 @@ export class SharedDraftSession {
         if (insert) this.text.insert(from, insert)
       }
       for (const [key, value] of changedMetadata) this.metadata.set(key, value)
+      for (const [key, value] of runtimeChanges) this.htmlRuntime.set(key, value)
     })
     this.generation++
     this.persist()

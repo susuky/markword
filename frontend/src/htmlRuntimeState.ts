@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify'
 import { getHtmlBlockId } from './htmlBlocks'
+import { runtimeSource } from './htmlRuntimeSource'
 import type { HtmlRenderSnapshot } from './htmlRuntime'
 
 const SOURCE_ATTRIBUTE = 'data-markword-source-id'
@@ -129,7 +130,8 @@ function sourceElement(document: Document, elements: Map<string, Element>, state
 // that the user has subsequently changed in the editor.
 export function refreshHtmlRuntimeState(source: string, previous?: string) {
   if (!source.includes(STATE_ATTRIBUTE)) return source
-  const document = new DOMParser().parseFromString(source, 'text/html')
+  const parsed = runtimeSource(source)
+  const document = parsed.document
   const data = document.querySelector('script[' + STATE_ATTRIBUTE + ']')
   if (!data) return source
   let states: SavedState[]
@@ -148,13 +150,14 @@ export function refreshHtmlRuntimeState(source: string, previous?: string) {
   })
   writeStates(document, states)
   const after = serialize(document)
-  return before === after ? source : after
+  return before === after ? source : parsed.serialize()
 }
 
 // Apply state to its authored element. Resolved resources and runtime markup
 // never replace original scripts, styles or source structure.
 export function persistHtmlRuntimeState(source: string, snapshot: HtmlRenderSnapshot) {
-  const original = new DOMParser().parseFromString(source, 'text/html')
+  const parsed = runtimeSource(source)
+  const original = parsed.document
   const rendered = new DOMParser().parseFromString(snapshot.html, 'text/html')
   const before = serialize(original)
   const elements = new Map([original.body, ...original.body.querySelectorAll('*')].map(element => [getHtmlBlockId(element), element]))
@@ -223,5 +226,40 @@ export function persistHtmlRuntimeState(source: string, snapshot: HtmlRenderSnap
   }
   if (states.length) writeStates(original, states)
   const after = serialize(original)
-  return before === after ? source : after
+  return before === after ? source : parsed.serialize()
+}
+
+
+function stateIdentity(state: SavedState) {
+  return JSON.stringify([state.tag, state.id ? 'id' : state.key ? 'key' : 'control', state.id ?? state.key ?? state.control])
+}
+
+function stateValue(state: SavedState) {
+  return JSON.stringify([state.value, state.checked, state.selected, state.text, state.html])
+}
+
+// Runtime fields are indivisible values. Two computers choosing 19 and 7 must
+// converge on one choice, while edits to different controls both survive.
+export function htmlRuntimeStateChanges(previous: string, next: string): Map<string, string | null> {
+  const changes = new Map<string, string | null>()
+  if (!previous.includes(STATE_ATTRIBUTE) && !next.includes(STATE_ATTRIBUTE)) return changes
+  const before = new DOMParser().parseFromString(previous, 'text/html')
+  const after = new DOMParser().parseFromString(next, 'text/html')
+  const states = (document: Document): SavedState[] => {
+    try {
+      const value: unknown = JSON.parse(document.querySelector('script[' + STATE_ATTRIBUTE + ']')?.textContent ?? '[]')
+      return Array.isArray(value) ? value : []
+    } catch { return [] }
+  }
+  const oldStates = new Map(states(before).map(state => [stateIdentity(state), state]))
+  const nextStates = new Map(states(after).map(state => [stateIdentity(state), state]))
+  const elements = new Map([before.body, ...before.body.querySelectorAll('*')].map(element => [getHtmlBlockId(element), element]))
+  for (const [key, state] of nextStates) {
+    const element = sourceElement(before, elements, state)
+      ?? (state.id ? before.getElementById(state.id) : state.control !== undefined ? before.querySelectorAll(CONTROL)[state.control] : null)
+    const baseline = oldStates.get(key) ?? (element ? readState(element, state) : undefined)
+    if (!baseline || stateValue(state) !== stateValue(baseline)) changes.set(key, JSON.stringify(state))
+  }
+  for (const key of oldStates.keys()) if (!nextStates.has(key)) changes.set(key, null)
+  return changes
 }
