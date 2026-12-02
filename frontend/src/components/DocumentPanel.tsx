@@ -2,7 +2,7 @@ import { Copy, Ellipsis, FileText, FolderOpen, Link2, RotateCcw, Search, Star, T
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useI18n } from '../i18n'
 import { documentName, listWorkspaceDrafts, loadPreference, savePreference, subscribeToDocuments, type DraftMetadata } from '../storage'
-import { documentExcerpt, documentUrl, matchesDocument, organizationMetadata, searchableDocument, searchTerms, type SearchableDocument } from '../documentSearch'
+import { documentExcerpt, documentMatchQuery, documentUrl, matchesDocument, organizationMetadata, searchableDocument, searchTerms, type SearchableDocument } from '../documentSearch'
 import { Modal } from './Modal'
 
 const mobileQuery = window.matchMedia('(max-width: 900px)')
@@ -16,7 +16,7 @@ interface DocumentPanelProps {
   currentId: string
   busy: boolean
   onClose: () => void
-  onOpen: (id: string) => Promise<void>
+  onOpen: (id: string, query?: string) => Promise<void>
   onDuplicate: (id: string) => Promise<void>
   onRename: (id: string, name: string, version: number) => Promise<void>
   onOrganize: (id: string, metadata: DraftMetadata, version: number) => Promise<void>
@@ -145,7 +145,7 @@ export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, o
     <ul className="document-list" aria-label={t(trash ? 'Trashed documents' : 'Saved documents')} aria-busy={loading || busy}>
       {visible.map((document) => <li key={document.id} className={currentId === document.id ? 'is-current' : ''}>
         <div className="document-list__row">
-          <button type="button" className="document-list__open" disabled={busy || trash} aria-current={currentId === document.id ? 'page' : undefined} onClick={() => void run(async () => { await onOpen(document.id); if (mobile) onClose() })} title={document.name}>
+          <button type="button" className="document-list__open" disabled={busy || trash} aria-current={currentId === document.id ? 'page' : undefined} onClick={() => void run(async () => { await onOpen(document.id, documentMatchQuery(document.text, query)); if (mobile) onClose() })} title={document.name}>
             <FileText size={16} aria-hidden="true" /><span>
               <strong>{document.favorite ? <Star size={12} className="document-list__star" aria-label={t('Favorite')} /> : null}<Highlight text={document.name} terms={terms} /></strong>
               <small>{document.folder ? document.folder.replaceAll('/', ' / ') : new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(document.updatedAt)}</small>

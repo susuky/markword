@@ -245,6 +245,19 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const editorRef = useRef<EditorHandle>(null)
   const previewRef = useRef<PreviewHandle>(null)
   const htmlPreviewRef = useRef<HtmlPreviewHandle>(null)
+  const [librarySearch, setLibrarySearch] = useState<{ id: string; query: string } | null>(null)
+  useEffect(() => {
+    if (!librarySearch || librarySearch.id !== documentId || documentBusy) return
+    const visual = mode === 'markdown' || mode === 'html'
+    setMobileView(visual ? 'preview' : 'editor')
+    const frame = requestAnimationFrame(() => {
+      if (mode === 'html') htmlPreviewRef.current?.search(librarySearch.query)
+      else if (mode === 'markdown') previewRef.current?.search(librarySearch.query)
+      else editorRef.current?.search(librarySearch.query)
+      setLibrarySearch(null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [librarySearch, documentId, mode, documentBusy])
   const writingPaneRef = useRef<'source' | 'preview' | null>(null)
   const searchDocument = useCallback(() => {
     if (canHideSource && (!showVisualSource || writingPaneRef.current === 'preview')) {
@@ -985,11 +998,14 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     await select((await createWorkspaceDocument('', { mode: 'markdown', theme: currentDocumentRef.current.theme, name: null })).id)
   }), [runDocumentAction])
 
-  const openDocument = (id: string) => id === documentId ? Promise.resolve() : runDocumentAction(async (_draft, select) => {
-    const target = await getCurrentDraft(id)
-    if (!target || target.trashedAt) throw new DocumentActionError(t('This document is unavailable. Refresh the list and try again.'))
-    await select(id)
-  }, { allowPending: true })
+  const openDocument = async (id: string, query?: string) => {
+    if (id !== documentId) await runDocumentAction(async (_draft, select) => {
+      const target = await getCurrentDraft(id)
+      if (!target || target.trashedAt) throw new DocumentActionError(t('This document is unavailable. Refresh the list and try again.'))
+      await select(id)
+    }, { allowPending: true })
+    if (query) setLibrarySearch({ id, query })
+  }
 
   const duplicateDocument = (id: string) => runDocumentAction(async (draft, select) => {
     if (id === documentId) { await select(draft.id); return }

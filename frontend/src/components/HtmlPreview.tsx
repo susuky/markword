@@ -109,7 +109,7 @@ function restoreFrameFocus(document: Document, bookmark: FrameFocus) {
   document.getSelection()?.addRange(range)
 }
 
-export type HtmlPreviewHandle = { flush: () => Promise<string>; search: () => void; captureExport: () => Promise<string> }
+export type HtmlPreviewHandle = { flush: () => Promise<string>; search: (query?: string) => void; captureExport: () => Promise<string> }
 
 export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRedo, onTemplates, onFollowLink, onEscape, searchShortcut = DEFAULT_SHORTCUTS.search, ref }: { ref?: Ref<HtmlPreviewHandle>; searchShortcut?: string; value: string; onChange: (value: string, target?: Element, previous?: string) => void; onSave: () => void; onOpenFile: (file: File) => void; onUndo: () => void; onRedo: () => void; onTemplates?: () => void; onFollowLink?: (href: string) => void; onEscape?: () => void }) {
   const { locale, t } = useI18n()
@@ -153,6 +153,7 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
   const [outlineSearch, setOutlineSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchRequest, setSearchRequest] = useState(0)
+  const [searchQuery, setSearchQuery] = useState<string | undefined>()
   const [searchVersion, setSearchVersion] = useState(0)
   const searchRoot = useCallback(() => frameRef.current?.contentDocument?.body ?? null, [])
   const searchableText = useCallback((node: Text) => Boolean(node.parentElement?.closest('[data-markword-edit-rich], [data-markword-edit-text]')), [])
@@ -190,12 +191,13 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
       : await renderHtmlDocument(await inlineHtmlAssets(source, await listAssets(), '', { forPreview: true }))
     return prepareHtmlDocumentExport(snapshot.html)
   }
-  const openSearch = () => {
+  const openSearch = (query?: string) => {
     void (async () => {
       if (runtimeRef.current) { await flushRuntime(); snapshotRef.current = null }
       setInteractive(false)
       setSettingsOpen(false)
       setLink(null)
+      setSearchQuery(query)
       setSearchOpen(true)
       setSearchRequest(value => value + 1)
     })().catch(cause => setError(cause instanceof Error ? cause.message : 'Could not save. Try again.'))
@@ -812,7 +814,7 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
       {!interactive && visualSpec && selectedVisual && <button type="button" className="toolbar-button" aria-label={t('Edit diagram')} onClick={() => setVisualEditor({ spec: visualSpec, target: selectedVisual, anchor: null })}><Pencil size={17} aria-hidden="true" /><span>{t('Edit diagram')}</span></button>}
       {!interactive && selection && <button type="button" className="toolbar-button html-settings-toggle" aria-label={t('Block settings')} aria-expanded={settingsOpen} aria-controls="html-block-settings" onClick={() => setSettingsOpen((open) => !open)}><Settings2 size={17} aria-hidden="true" /><span>{t('Block settings')}</span></button>}
     </div>
-    <VisualSearch open={searchOpen && !interactive} request={searchRequest} version={`${searchVersion}:${value}`} getRoot={searchRoot} acceptText={searchableText} onReplace={replaceMatches} onClose={() => setSearchOpen(false)} />
+    <VisualSearch open={searchOpen && !interactive} request={searchRequest} initialQuery={searchQuery} version={`${searchVersion}:${value}`} getRoot={searchRoot} acceptText={searchableText} onReplace={replaceMatches} onClose={() => setSearchOpen(false)} />
     {!interactive && <HtmlTextToolbar selection={textSelection} onCommand={(command, value) => richTextRef.current?.format(command, value)} />}
     {visualEditor && <HtmlVisualPanel initial={visualEditor.spec} onApply={applyVisual} onClose={() => setVisualEditor(null)} />}
     {confirmStatic && <Modal className="html-static-dialog" label={t('Create static copy')} onClose={() => setConfirmStatic(false)}>

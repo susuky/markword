@@ -35,7 +35,7 @@ import { replaceVisualMatches, type VisualMatch } from '../visualSearch'
 export interface PreviewHandle {
   captureInsertion: () => void
   insertMarkdown: (content: string) => boolean
-  search: () => void
+  search: (query?: string) => void
   scrollToLine: (line: number, atEnd?: boolean) => void
   addBlock: (position?: number) => void
 }
@@ -266,8 +266,10 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
   const inlineFocusRef = useRef<InlineFocus | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchRequest, setSearchRequest] = useState(0)
+  const [searchQuery, setSearchQuery] = useState<string | undefined>()
   const searchRoot = useCallback(() => contentRef.current, [])
-  const openSearch = useCallback(() => {
+  const openSearch = useCallback((query?: string) => {
+    setSearchQuery(query)
     contentRef.current?.querySelector<HTMLTextAreaElement>('[data-markdown-code-input]')?.blur()
     setInlineSelection(null)
     setSearchOpen(true)
@@ -1094,7 +1096,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
         {linkError && <p id="markdown-link-error" role="alert">{t('Enter a valid address, such as https://example.com.')}</p>}
         {linkOpenDeferred && <p role="alert">{t('The file has not been opened. Apply or cancel this edit, then open the file again.')}</p>}
       </form> : null}
-      <VisualSearch open={searchOpen} request={searchRequest} version={rendering} getRoot={searchRoot} onReplace={replaceMatches} onClose={() => setSearchOpen(false)} />
+      <VisualSearch open={searchOpen} request={searchRequest} initialQuery={searchQuery} version={rendering} getRoot={searchRoot} onReplace={replaceMatches} onClose={() => setSearchOpen(false)} />
       <div className="preview-scroll" ref={scrollRef} onScroll={handleScroll} style={{ '--preview-page': THEME_META[theme].background } as CSSProperties}>
         {markdown.trim() || editing ? (
           <article

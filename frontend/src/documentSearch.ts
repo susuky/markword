@@ -38,6 +38,14 @@ export function matchesDocument(document: SearchableDocument, terms: string[]) {
   return terms.every((term) => haystack.includes(term))
 }
 
+export function documentMatchQuery(text: string, query: string): string {
+  const haystack = text.toLocaleLowerCase()
+  const phrase = query.trim()
+  if (phrase && haystack.includes(phrase.toLocaleLowerCase())) return phrase
+  return searchTerms(query).map(term => ({ term, position: haystack.indexOf(term) }))
+    .filter(match => match.position >= 0).sort((a, b) => a.position - b.position)[0]?.term ?? ''
+}
+
 export function documentExcerpt(text: string, terms: string[], length = 140) {
   const clean = text.replace(/\s+/g, ' ').trim()
   const positions = terms.map((term) => clean.toLocaleLowerCase().indexOf(term)).filter((position) => position >= 0)

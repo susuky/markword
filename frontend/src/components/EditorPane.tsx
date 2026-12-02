@@ -3,7 +3,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { html } from '@codemirror/lang-html'
 import { indentWithTab, insertNewline, insertNewlineKeepIndent, isolateHistory, undo, redo } from '@codemirror/commands'
 import { foldAll, foldEffect, foldedRanges, indentUnit, syntaxTree, unfoldAll } from '@codemirror/language'
-import { openSearchPanel } from '@codemirror/search'
+import { findNext, openSearchPanel, SearchQuery, setSearchQuery } from '@codemirror/search'
 import { Compartment, EditorSelection, EditorState, Prec, Transaction, type ChangeSet } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
@@ -92,7 +92,7 @@ export interface EditorHandle {
   jumpToLine: (line: number) => void
   focus: () => void
   cursorPosition: () => number | undefined
-  search: () => void
+  search: (query?: string) => void
   insert: (text: string, cursorOffset?: number) => void
   insertBlock: (text: string) => void
   foldAll: () => void
@@ -227,11 +227,15 @@ export const EditorPane = forwardRef<EditorHandle, EditorPaneProps>(function Edi
       viewRef.current?.focus()
     },
     cursorPosition() { return viewRef.current?.state.selection.main.head },
-    search() {
+    search(query) {
       const view = viewRef.current
       if (!view) return
       view.focus()
       openSearchPanel(view)
+      if (query !== undefined) {
+        view.dispatch({ selection: EditorSelection.cursor(0), effects: setSearchQuery.of(new SearchQuery({ search: query, literal: true })) })
+        findNext(view)
+      }
     },
     insertBlock(text) {
       const view = viewRef.current

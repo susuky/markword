@@ -7,6 +7,7 @@ import '../visualSearch.css'
 interface VisualSearchProps {
   open: boolean
   request: number
+  initialQuery?: string
   version: unknown
   getRoot: () => HTMLElement | null
   acceptText?: (node: Text) => boolean
@@ -14,7 +15,7 @@ interface VisualSearchProps {
   onClose: () => void
 }
 
-export function VisualSearch({ open, request, version, getRoot, acceptText, onReplace, onClose }: VisualSearchProps) {
+export function VisualSearch({ open, request, initialQuery, version, getRoot, acceptText, onReplace, onClose }: VisualSearchProps) {
   const { t } = useI18n()
   const inputRef = useRef<HTMLInputElement>(null)
   const returnFocusRef = useRef<VisualBookmark | null>(null)
@@ -32,14 +33,21 @@ export function VisualSearch({ open, request, version, getRoot, acceptText, onRe
     if (!open) return
     const root = getRoot()
     const bookmark = root && readVisualBookmark(root)
-    if (bookmark) {
+    if (initialQuery !== undefined) {
+      setQuery(initialQuery)
+      setMatchCase(false)
+      setReplaceOpen(false)
+      activeRef.current = 0
+      returnFocusRef.current = null
+      replacedFocusRef.current = false
+    } else if (bookmark) {
       returnFocusRef.current = bookmark
       const selected = bookmark.text.slice(bookmark.from, bookmark.to)
       if (selected && !selected.includes('\n') && selected.length < 256) { setQuery(selected); activeRef.current = 0 }
     }
     inputRef.current?.focus()
     inputRef.current?.select()
-  }, [open, request, getRoot])
+  }, [open, request, initialQuery, getRoot])
 
   useEffect(() => {
     if (!open) return
