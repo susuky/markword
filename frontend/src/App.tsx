@@ -1185,39 +1185,39 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     { id: 'shortcuts', label: t('Show keyboard shortcuts'), run: () => setHelpOpen(true) },
   ].map((action) => ({ ...action, shortcut: formatShortcut(shortcuts[action.id]) })), [canHideSource, createDocument, createManualSnapshot, downloadHtml, downloadSource, downloadProject, downloadWorkspace, enterFocus, exitFocus, focusMode, loadFile, mode, runInSource, saveDocument, saveFile, searchDocument, setDocumentsOpen, shortcuts, showNotice, showVisualSource, syncEnabled, t, toggleSource, typewriterMode])
 
-  useEffect(() => {
+  const onWorkspaceKeyDown = useCallback((event: KeyboardEvent) => {
     if (!hydrated) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return
-      const target = event.target as HTMLElement | null
-      if (target?.closest('dialog[open], [role="dialog"]')) return
-      if (event.key === 'Escape' && target?.closest('.visual-search')) return
-      if (event.key === 'Escape' && document.querySelector('.menu-wrap > button[aria-expanded="true"]')) return
-      const shortcut = shortcutFromEvent(event)
-      const isTyping = Boolean(target?.closest('input, select, textarea, [contenteditable], .cm-editor'))
-      if (shortcut === '?' && isTyping) return
-      const action = shortcut && commandActions.find((command) => shortcuts[command.id] === shortcut)
-      if (documentBusy) { if (action) event.preventDefault(); return }
-      if (action) {
-        event.preventDefault()
-        event.stopPropagation()
-        action.run()
-      } else if (shortcut && Object.values(DEFAULT_SHORTCUTS).includes(shortcut)) {
-        // Do not let a removed app binding trigger a competing editor or browser command.
-        event.preventDefault()
-        event.stopPropagation()
-      } else if (event.key === 'Escape' && focusMode) {
-        exitFocus()
-      } else if (event.key === 'Escape') {
-        if (documentsOpen && !target?.closest('.document-panel')) closeDocuments()
-        setMobileOutlineOpen(false)
-        setStatsOpen(false)
-        setImportSummaryOpen(false)
-      }
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('dialog[open], [role="dialog"]')) return
+    if (event.key === 'Escape' && target?.closest('.visual-search')) return
+    if (event.key === 'Escape' && document.querySelector('.menu-wrap > button[aria-expanded="true"]')) return
+    const shortcut = shortcutFromEvent(event)
+    const isTyping = Boolean(target?.closest('input, select, textarea, [contenteditable], .cm-editor'))
+    if (shortcut === '?' && isTyping) return
+    const action = shortcut && commandActions.find((command) => shortcuts[command.id] === shortcut)
+    if (documentBusy) { if (action) event.preventDefault(); return }
+    if (action) {
+      event.preventDefault()
+      event.stopPropagation()
+      action.run()
+    } else if (shortcut && Object.values(DEFAULT_SHORTCUTS).includes(shortcut)) {
+      // Do not let a removed app binding trigger a competing editor or browser command.
+      event.preventDefault()
+      event.stopPropagation()
+    } else if (event.key === 'Escape' && focusMode) {
+      exitFocus()
+    } else if (event.key === 'Escape') {
+      if (documentsOpen && !target?.closest('.document-panel')) closeDocuments()
+      setMobileOutlineOpen(false)
+      setStatsOpen(false)
+      setImportSummaryOpen(false)
     }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [closeDocuments, commandActions, documentBusy, documentsOpen, exitFocus, focusMode, hydrated, shortcuts])
+  useEffect(() => {
+    window.addEventListener('keydown', onWorkspaceKeyDown, true)
+    return () => window.removeEventListener('keydown', onWorkspaceKeyDown, true)
+  }, [onWorkspaceKeyDown])
 
   if (!hydrated) {
     return <main className="app-shell productivity-shell"><div className="app-loading">{t('Loading local draft…')}</div></main>
@@ -1378,7 +1378,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           if ((event.target as Element).closest('.markdown-body, .markdown-block-controls, .html-preview-pane, .html-preview-frame')) writingPaneRef.current = 'preview'
         }}>
           <header className="pane-header preview-header"><div className="pane-title"><Eye size={16} aria-hidden="true" />{t('Preview')}</div></header>
-          {mode === 'html' ? <HtmlPreview key={documentId} ref={htmlPreviewRef} value={markdown} searchShortcut={shortcuts.search} onTemplates={() => setTemplatesOpen(true)} onFollowLink={openLinkedDocument} onEscape={() => setFocusMode(false)} onChange={changeVisualHtml} onSave={() => void saveDocument()} onOpenFile={(file) => void loadFile(file)} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} /> : <PreviewPane key={documentId} ref={previewRef} mode={mode} markdown={visualEditing ? markdown : deferredMarkdown} theme={theme} markdownFontSize={previewTypography.markdownFontSize} mermaidFontSize={previewTypography.mermaidFontSize} assetVersion={assetVersion} onScrollLine={handlePreviewScroll} onLayout={handlePreviewLayout} onSourceLine={jumpToLine} onEditTable={editPreviewTable} onResizeTable={resizePreviewTable} editing={visualEditing} onVisualChange={changeVisualMarkdown} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} />}
+          {mode === 'html' ? <HtmlPreview key={documentId} ref={htmlPreviewRef} value={markdown} onShortcut={onWorkspaceKeyDown} searchShortcut={shortcuts.search} onTemplates={() => setTemplatesOpen(true)} onFollowLink={openLinkedDocument} onEscape={() => setFocusMode(false)} onChange={changeVisualHtml} onSave={() => void saveDocument()} onOpenFile={(file) => void loadFile(file)} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} /> : <PreviewPane key={documentId} ref={previewRef} mode={mode} markdown={visualEditing ? markdown : deferredMarkdown} theme={theme} markdownFontSize={previewTypography.markdownFontSize} mermaidFontSize={previewTypography.mermaidFontSize} assetVersion={assetVersion} onScrollLine={handlePreviewScroll} onLayout={handlePreviewLayout} onSourceLine={jumpToLine} onEditTable={editPreviewTable} onResizeTable={resizePreviewTable} editing={visualEditing} onVisualChange={changeVisualMarkdown} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} />}
         </section>
 
         {dragActive ? <div className="drop-target" aria-hidden="true"><Paperclip size={34} /><strong>{t('Drop to open or insert files')}</strong><span>{t('Markdown, text, Mermaid, Word (.docx), HTML, project ZIP, and media')}</span></div> : null}

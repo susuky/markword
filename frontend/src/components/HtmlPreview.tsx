@@ -111,7 +111,7 @@ function restoreFrameFocus(document: Document, bookmark: FrameFocus) {
 
 export type HtmlPreviewHandle = { flush: () => Promise<string>; search: (query?: string) => void; captureExport: () => Promise<string> }
 
-export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRedo, onTemplates, onFollowLink, onEscape, searchShortcut = DEFAULT_SHORTCUTS.search, ref }: { ref?: Ref<HtmlPreviewHandle>; searchShortcut?: string; value: string; onChange: (value: string, target?: Element, previous?: string) => void; onSave: () => void; onOpenFile: (file: File) => void; onUndo: () => void; onRedo: () => void; onTemplates?: () => void; onFollowLink?: (href: string) => void; onEscape?: () => void }) {
+export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRedo, onTemplates, onFollowLink, onEscape, onShortcut, searchShortcut = DEFAULT_SHORTCUTS.search, ref }: { ref?: Ref<HtmlPreviewHandle>; searchShortcut?: string; value: string; onChange: (value: string, target?: Element, previous?: string) => void; onSave: () => void; onOpenFile: (file: File) => void; onUndo: () => void; onRedo: () => void; onTemplates?: () => void; onFollowLink?: (href: string) => void; onEscape?: () => void; onShortcut?: (event: KeyboardEvent) => void }) {
   const { locale, t } = useI18n()
   const frameRef = useRef<HTMLIFrameElement>(null)
   const richTextRef = useRef<ReturnType<typeof installHtmlRichText> | null>(null)
@@ -128,8 +128,8 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
   const pendingRef = useRef<({ source: string; id: string | null; scrollY: number; focus: string | null } & CommitOptions) | null>(null)
   const changeRef = useRef(onChange)
   changeRef.current = onChange
-  const actionsRef = useRef({ onSave, onOpenFile, onUndo, onRedo, onEscape, onFollowLink })
-  actionsRef.current = { onSave, onOpenFile, onUndo, onRedo, onEscape, onFollowLink }
+  const actionsRef = useRef({ onSave, onOpenFile, onUndo, onRedo, onEscape, onFollowLink, onShortcut })
+  actionsRef.current = { onSave, onOpenFile, onUndo, onRedo, onEscape, onFollowLink, onShortcut }
   const disposeRef = useRef<(() => void) | undefined>(undefined)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const insertImageRef = useRef(false)
@@ -444,7 +444,12 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
             searchActionRef.current.open()
             return
           }
-          if (shortcut === DEFAULT_SHORTCUTS.search) { event.preventDefault(); return }
+        }
+        actionsRef.current.onShortcut?.(event)
+        if (event.defaultPrevented) return
+        if (!event.isComposing && event.keyCode !== 229 && shortcutFromEvent(event) === DEFAULT_SHORTCUTS.search) {
+          event.preventDefault()
+          return
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
           event.preventDefault()
