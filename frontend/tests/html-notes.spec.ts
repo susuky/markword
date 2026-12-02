@@ -5,7 +5,10 @@ const preview = (page: Page) => page.frameLocator('iframe[title="HTML page previ
 
 async function newNote(page: Page) {
   await page.goto('/')
-  await page.getByRole('combobox', { name: 'Document mode', exact: true }).selectOption('html')
+  const mode = page.getByRole('combobox', { name: 'Document mode', exact: true })
+  await mode.selectOption('html')
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-document-mode', 'html')
+  await expect(mode).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Start writing', exact: true })).toBeVisible()
 }
 async function add(page: Page, kind: string) {

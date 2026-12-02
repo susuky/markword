@@ -78,7 +78,7 @@ function restoreSavedState() {
           occurrences.set(key, occurrence + 1)
           option.selected = state.selected.some(saved => saved.value === option.value && saved.text === option.textContent && saved.occurrence === occurrence)
         }
-      } else if (state.html !== undefined && element.hasAttribute('contenteditable')) {
+      } else if (state.html !== undefined && element instanceof HTMLElement && element.isContentEditable) {
         const copy = element.cloneNode(true) as Element
         copy.querySelectorAll<HTMLElement>('*').forEach(child => { if (child.dataset) delete child.dataset.markwordSourceId })
         if (copy.innerHTML !== state.html) element.innerHTML = state.html

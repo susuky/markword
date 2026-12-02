@@ -13,6 +13,8 @@ async function editHtml(page: Page, content = html) {
   const editorTab = page.getByRole('tab', { name: /^(Source|Editor)$/, exact: true })
   if (await editorTab.isVisible()) await editorTab.click()
   await page.getByRole('combobox', { name: 'Document mode', exact: true }).selectOption('html')
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-document-mode', 'html')
+  await expect(page.getByRole('combobox', { name: 'Document mode', exact: true })).toBeEnabled()
   if (await editorTab.isVisible()) await editorTab.click()
   else await page.getByRole('button', { name: 'Split', exact: true }).click()
   await page.locator('.cm-content').fill(content)
@@ -121,27 +123,80 @@ test('returning to an earlier visual edit refreshes the preview and its editing 
   expect((await downloaded(page)).content).toContain('<h1>Another visual edit</h1>')
 })
 
-test('switching between Markdown and HTML changes the same document without replacing its source', async ({ page }) => {
+test('switching between Markdown and HTML converts editable content in the same document', async ({ page }) => {
   await page.goto('/')
-  await page.locator('.cm-content').fill(html)
+  const markdown = '# Original heading\n\nHello **world**!\n\n[Visit the site](https://example.com/old)'
+  await page.locator('.cm-content').fill(markdown)
+  await expect(page.locator('.save-status')).toHaveText('Saved locally')
   const shell = await page.locator('.app-shell').elementHandle()
-  await page.getByRole('combobox', { name: 'Document mode' }).selectOption('html')
-  await expect(page).toHaveURL(/\/(?:\?document=[^#]+)?$/)
-  await expect(page.frameLocator('iframe[title="HTML page preview"]').locator('h1')).toHaveText('Original heading')
-  expect((await downloaded(page)).content).toBe(html)
+  const url = page.url()
+  const mode = page.getByRole('combobox', { name: 'Document mode', exact: true })
+  const preview = page.frameLocator('iframe[title="HTML page preview"]')
+  await mode.selectOption('html')
+  await expect(preview.locator('h1')).toHaveText('Original heading')
+  await expect(preview.locator('strong')).toHaveText('world')
+  await expect(preview.getByRole('link')).toHaveAttribute('href', 'https://example.com/old')
+  expect(page.url()).toBe(url)
+  expect((await downloaded(page)).content).toContain('<strong>world</strong>')
   await page.getByRole('button', { name: 'Split', exact: true }).click()
-  await page.getByRole('combobox', { name: 'Document mode' }).selectOption('markdown')
+  await mode.selectOption('markdown')
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-document-mode', 'markdown')
+  await expect(mode).toBeEnabled()
   await expect(page.locator('iframe')).toHaveCount(0)
+  await expect(page.locator('.markdown-body h1')).toHaveText('Original heading')
+  await expect(page.locator('.markdown-body strong')).toHaveText('world')
+  await expect(page.locator('.markdown-body a')).toHaveAttribute('href', 'https://example.com/old')
+  await expect(page.locator('.cm-content')).toContainText('# Original heading')
+  await expect(page.locator('.cm-content')).toContainText('**world**')
   expect(await shell!.evaluate((node) => node === document.querySelector('.app-shell'))).toBe(true)
   await shell!.dispose()
-  await page.getByRole('combobox', { name: 'Document mode' }).selectOption('html')
+  await mode.selectOption('html')
+  await expect(preview.locator('h1')).toHaveText('Original heading')
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
   await page.reload()
-  await expect(page.getByRole('combobox', { name: 'Document mode' })).toHaveValue('html')
-  expect((await downloaded(page)).content).toBe(html)
+  await expect(mode).toHaveValue('html')
+  await expect(preview.locator('h1')).toHaveText('Original heading')
+  await expect(preview.locator('strong')).toHaveText('world')
+  await expect(preview.getByRole('link')).toHaveAttribute('href', 'https://example.com/old')
+  expect(page.url()).toBe(url)
   await page.locator('.activity-rail').getByRole('button', { name: 'Documents', exact: true }).click()
   await expect(page.locator('.document-list__open')).toHaveCount(1)
 })
+
+for (const width of [1440, 360]) {
+  test(`view controls wait for the current document conversion at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/')
+    await page.locator('.cm-content').fill('# Ready')
+    await expect(page.locator('.save-status')).toHaveText('Saved locally')
+    let releaseSync!: () => void
+    const gate = new Promise<void>(resolve => { releaseSync = resolve })
+    await page.route('**/api/workspace/drafts/*/sync', async route => {
+      await gate
+      await route.continue()
+    })
+    const mode = page.getByRole('combobox', { name: 'Document mode', exact: true })
+    await page.locator('.cm-content').fill('# Ready\n\nAn edit before converting.')
+    await mode.selectOption('html')
+    try {
+      await expect(mode).toBeDisabled()
+      if (width > 900) {
+        await expect(page.getByRole('button', { name: 'Write', exact: true })).toBeDisabled()
+        await expect(page.getByRole('button', { name: 'Split', exact: true })).toBeDisabled()
+      } else {
+        await expect(page.getByRole('tab', { name: /^(Source|Editor)$/, exact: true })).toBeDisabled()
+        await expect(page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true })).toBeDisabled()
+      }
+    } finally { releaseSync() }
+    await expect(page.locator('.app-shell')).toHaveAttribute('data-document-mode', 'html')
+    await expect(mode).toBeEnabled()
+    const preview = page.frameLocator('iframe[title="HTML page preview"]')
+    if (width <= 900) await page.getByRole('tab', { name: 'Write', exact: true }).click()
+    await expect(preview.locator('h1')).toHaveText('Ready')
+    await expect(preview.locator('p')).toHaveText('An edit before converting.')
+    await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  })
+}
 
 test('opening and downloading an HTML file preserves the full source and file name', async ({ page }) => {
   await page.goto('/')

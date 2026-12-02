@@ -36,7 +36,7 @@ export function parseHtmlData(source: string): HtmlDataBlock[] {
     const closing = node.node.getChild('CloseTag')
     if (!closing) return false
     const script = new DOMParser().parseFromString(`${source.slice(opening.from, opening.to)}</script>`, 'text/html').querySelector('script')
-    if (script?.getAttribute('type')?.trim().toLowerCase() !== 'application/json') return false
+    if (script?.getAttribute('type')?.trim().toLowerCase() !== 'application/json' || script.hasAttribute('data-markword-saved-state')) return false
     const blockIndex = index++
     try {
       const data = JSON.parse(source.slice(opening.to, closing.from)) as JsonValue

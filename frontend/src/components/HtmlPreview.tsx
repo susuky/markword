@@ -583,6 +583,8 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
     return () => { observer.disconnect(); cancelAnimationFrame(pending) }
   }, [settingsOpen, selection])
 
+  const pageBody = modelRef.current?.original.body
+  const emptyPage = !value.trim() || Boolean(pageBody && !pageBody.childElementCount && !pageBody.textContent?.trim())
   const selected = selection ? modelRef.current?.elements.get(selection.id) : undefined
   const capabilities = selected ? getHtmlBlockCapabilities(selected) : null
   const settings = selected ? getHtmlBlockSettings(selected) : null
@@ -885,7 +887,7 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
         </nav>
       </aside>
       <iframe hidden={interactive} ref={frameRef} title={t('HTML page preview')} className="html-preview-frame" sandbox="allow-same-origin" referrerPolicy="no-referrer" />
-      {!interactive && !rendering && !value.trim() && !blocks.length && <div className="html-empty-canvas">
+      {!interactive && !rendering && emptyPage && !blocks.length && <div className="html-empty-canvas">
         <button type="button" className="html-start-writing" onClick={() => insert('paragraph')}><Pencil size={18} aria-hidden="true" />{t('Start writing')}</button>
         <button type="button" className="toolbar-button" onClick={() => insert('section')}><Plus size={17} aria-hidden="true" />{t('Section')}</button>
         {onTemplates && <button type="button" className="toolbar-button" onClick={onTemplates}>{t('Templates')}</button>}

@@ -1227,14 +1227,14 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           {(Object.keys(DOCUMENT_MODES) as DocumentMode[]).map((value) => <option key={value} value={value}>{t(DOCUMENT_MODES[value].label)}</option>)}
         </select>
         <div className="mobile-view-tabs" role="tablist" aria-label={t(canHideSource ? 'Source and writing' : 'Editor and preview')} onKeyDown={(event) => {
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+          if (documentBusy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
           const next = event.key === 'Home' ? 'editor' : event.key === 'End' ? 'preview' : mobileView === 'editor' ? 'preview' : 'editor'
           setMobileView(next)
           document.getElementById(`mobile-tab-${next}`)?.focus()
         }}>
-          <button type="button" role="tab" id="mobile-tab-editor" aria-controls="workspace-editor" tabIndex={mobileView === 'editor' ? 0 : -1} aria-selected={mobileView === 'editor'} className={mobileView === 'editor' ? 'is-active' : ''} onClick={() => setMobileView('editor')}><FileText size={15} />{t(canHideSource ? 'Source' : 'Editor')}</button>
-          <button type="button" role="tab" id="mobile-tab-preview" aria-controls="workspace-preview" tabIndex={mobileView === 'preview' ? 0 : -1} aria-selected={mobileView === 'preview'} className={mobileView === 'preview' ? 'is-active' : ''} onClick={() => setMobileView('preview')}><Eye size={15} />{t(canHideSource ? 'Write' : 'Preview')}</button>
+          <button type="button" disabled={documentBusy} role="tab" id="mobile-tab-editor" aria-controls="workspace-editor" tabIndex={mobileView === 'editor' ? 0 : -1} aria-selected={mobileView === 'editor'} className={mobileView === 'editor' ? 'is-active' : ''} onClick={() => setMobileView('editor')}><FileText size={15} />{t(canHideSource ? 'Source' : 'Editor')}</button>
+          <button type="button" disabled={documentBusy} role="tab" id="mobile-tab-preview" aria-controls="workspace-preview" tabIndex={mobileView === 'preview' ? 0 : -1} aria-selected={mobileView === 'preview'} className={mobileView === 'preview' ? 'is-active' : ''} onClick={() => setMobileView('preview')}><Eye size={15} />{t(canHideSource ? 'Write' : 'Preview')}</button>
         </div>
         <div className="mobile-tool-menu">
           <ToolbarMenu label={t('More tools')} trigger={<Ellipsis size={19} aria-hidden="true" />}>
@@ -1250,8 +1250,8 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           </ToolbarMenu>
         </div>
         {canHideSource ? <div className="view-mode-switch" role="group" aria-label={t('Editor layout')}>
-          <button className={`view-mode-trigger ${!showVisualSource ? 'is-active' : ''}`} type="button" onClick={() => { if (showVisualSource) toggleSource() }} aria-pressed={!showVisualSource} aria-label={t('Write')} title={t('Single-page editing')}><FileText size={15} aria-hidden="true" /><span>{t('Write')}</span></button>
-          <button className={`view-mode-trigger ${showVisualSource ? 'is-active' : ''}`} type="button" onClick={() => { if (!showVisualSource) toggleSource() }} aria-pressed={showVisualSource} aria-label={t('Split')} title={t('Split editing')}><PanelsTopLeft size={15} aria-hidden="true" /><span>{t('Split')}</span></button>
+          <button className={`view-mode-trigger ${!showVisualSource ? 'is-active' : ''}`} type="button" disabled={documentBusy} onClick={() => { if (showVisualSource) toggleSource() }} aria-pressed={!showVisualSource} aria-label={t('Write')} title={t('Single-page editing')}><FileText size={15} aria-hidden="true" /><span>{t('Write')}</span></button>
+          <button className={`view-mode-trigger ${showVisualSource ? 'is-active' : ''}`} type="button" disabled={documentBusy} onClick={() => { if (!showVisualSource) toggleSource() }} aria-pressed={showVisualSource} aria-label={t('Split')} title={t('Split editing')}><PanelsTopLeft size={15} aria-hidden="true" /><span>{t('Split')}</span></button>
         </div> : <span className="toolbar-spacer" />}
         <button type="button" className="toolbar-button templates-trigger" aria-label={t('Templates')} title={t('Templates')} onClick={() => setTemplatesOpen(true)}><LayoutTemplate size={17} aria-hidden="true" /><span>{t('Templates')}</span></button>
         <div className="preview-tools" inert={documentBusy}>

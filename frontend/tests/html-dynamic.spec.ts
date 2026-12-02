@@ -128,6 +128,8 @@ test('editing embedded data recomputes the chart, total and table through redraw
   expect(embedded).toEqual({ regions: [{ name: 'North', count: 6 }, { name: 'South', count: 3 }] })
   expect(result.content).toContain(reportScript)
   expect(result.content).not.toMatch(/data-markword-edit-|contenteditable|Content-Security-Policy/)
+  expect(result.content).toContain('data-markword-saved-state')
+  await expect(page.getByRole('complementary', { name: 'Page data', exact: true }).getByRole('heading', { level: 3 })).toHaveText(['report-data'])
 
   await openReport(page, result.content, 'Reopened regional report.html')
   await expectReport(preview(page), 6)
