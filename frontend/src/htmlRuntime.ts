@@ -225,6 +225,7 @@ export function createHtmlRuntimeDocument(source: string, options: { settleAnima
     });
     frame.srcdoc = source;
     document.body.append(frame);
+    parent.postMessage({ channel, kind: 'wrapper-ready' }, '*');
   })();</script></body></html>`
 }
 

@@ -35,6 +35,18 @@ async function downloadedSource(page: Page) {
   return Buffer.concat(chunks).toString()
 }
 
+test('interactive sandbox opens and keeps its running script across saves', async ({ page }) => {
+  await open(page)
+  const frame = runtime(page)
+  await frame.locator('#qty').fill('8')
+  await frame.locator('#calc').click()
+  await expect(frame.locator('#total')).toHaveText('1000')
+  await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  await frame.locator('#calc').click()
+  await expect(frame.locator('#runs')).toHaveText('2')
+  await expect(frame.locator('#qty')).toHaveValue('8')
+})
+
 for (const width of [1440, 360]) {
   test(`interactive values save while keeping the running page at width ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 360 ? 640 : 900 })

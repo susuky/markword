@@ -47,7 +47,18 @@ export function HtmlRuntimePreview({ value, title, onSnapshot, onError, ref }: {
   useLayoutEffect(() => {
     if (!frameRef.current || !srcDoc) return
     loading.current = false
-    return subscribeHtmlRuntime(frameRef.current, snapshot => {
+    const frame = frameRef.current
+    // Chrome 152 can leave a sandboxed srcdoc navigation at about:blank.
+    // Retry the initial navigation only if its trusted wrapper has not started.
+    const retry = window.setTimeout(() => { frame.srcdoc = srcDoc + '\n' }, 400)
+    const ready = (event: MessageEvent) => {
+      if (event.source === frame.contentWindow && event.data?.channel === 'markword-html-runtime' && event.data.kind === 'wrapper-ready') {
+        window.clearTimeout(retry)
+      }
+    }
+    window.addEventListener('message', ready)
+    const unsubscribe = subscribeHtmlRuntime(frame, snapshot => {
+      window.clearTimeout(retry)
       if (!loading.current && latestValue.current === appliedSource.current) {
         const frame = frameRef.current
         if (frame && pendingFocus.current && (frame.ownerDocument.activeElement === frame || frame.ownerDocument.activeElement === frame.ownerDocument.body)) restoreHtmlRuntimeFocus(frame, pendingFocus.current)
@@ -55,6 +66,11 @@ export function HtmlRuntimePreview({ value, title, onSnapshot, onError, ref }: {
         appliedSource.current = callbacks.current.onSnapshot(snapshot)
       }
     }, message => callbacks.current.onError(message))
+    return () => {
+      window.clearTimeout(retry)
+      window.removeEventListener('message', ready)
+      unsubscribe()
+    }
   }, [srcDoc])
   return <iframe ref={frameRef} title={title} className="html-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc} />
 }
