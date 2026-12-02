@@ -566,7 +566,11 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
     disposeRef.current = () => { frame.removeEventListener('load', attach); dispose?.() }
     }
     void load()
-    return () => { controller.abort() }
+    return () => {
+      controller.abort()
+      // Clear this load synchronously, before a replacement load can start.
+      setRendering(false)
+    }
   }, [value, interactive, select, compositionVersion, commit, t])
 
   useEffect(() => () => {
