@@ -244,6 +244,13 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const previewRef = useRef<PreviewHandle>(null)
   const htmlPreviewRef = useRef<HtmlPreviewHandle>(null)
   const writingPaneRef = useRef<'source' | 'preview' | null>(null)
+  const searchDocument = useCallback(() => {
+    if (canHideSource && (!showVisualSource || writingPaneRef.current === 'preview')) {
+      setMobileView('preview')
+      if (mode === 'html') htmlPreviewRef.current?.search()
+      else previewRef.current?.search()
+    } else runInSource(() => editorRef.current?.search())
+  }, [canHideSource, mode, runInSource, showVisualSource])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const assetInputRef = useRef<HTMLInputElement>(null)
   const countedText = useMemo(() => mode === 'html' ? documentPlainText(markdown, mode) : markdown, [markdown, mode])
@@ -274,7 +281,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     if (!remote && storageReadyRef.current) persistenceRef.current.update(content, undefined, changes, previous)
   }, [])
 
-  const changeVisualMarkdown = useCallback((next: string, previous: string, target: Element) => {
+  const changeVisualMarkdown = useCallback((next: string, previous: string, target: Element | null) => {
     editorRef.current?.replaceFromPreview(mergeTextEdit(previous, next, currentDocumentRef.current.markdown), target)
     return true
   }, [])
@@ -1100,7 +1107,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     { id: 'save-asset-library', label: t('Download document and asset library ZIP'), description: t('Current document and all local assets; revisions not included'), keywords: 'export zip backup library 匯出 備份 資產庫', run: () => void downloadProject('all') },
     { id: 'save-workspace', label: t('All documents ZIP'), description: t('Documents, folders, tags and local assets'), keywords: 'export zip backup all documents 匯出 全部 文件 備份', run: () => void downloadWorkspace() },
     { id: 'save-html', label: t('Download portable HTML'), keywords: 'export self contained 匯出', run: () => void downloadHtml() },
-    { id: 'search', label: t('Search document'), run: () => runInSource(() => editorRef.current?.search()) },
+    { id: 'search', label: t('Search document'), run: searchDocument },
     ...(canHideSource ? [{ id: 'live-editing', label: t(showVisualSource ? 'Single-page editing' : 'Split editing'), keywords: 'single split source 單頁 雙欄 原始碼', run: toggleSource }] : []),
     ...(mode !== 'html' ? [{ id: 'insert-heading', label: t('Insert: Heading 2'), description: t('## Heading'), keywords: '/ heading 標題', run: () => runInSource(() => editorRef.current?.insert(`\n${t('## Heading')}\n`, 4)) }] : []),
     ...(mode === 'markdown' ? [{ id: 'insert-table', label: t('Insert: Table'), description: t('Edit cells, rows, and columns'), keywords: '/ table 表格', run: () => editorRef.current?.editTable() }] : []),
@@ -1115,7 +1122,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     { id: 'snapshot', label: t('Create current revision'), description: t('Save to local revision history'), run: () => void createManualSnapshot() },
     { id: 'revisions', label: t('Open revision history'), description: t('Preview, download, or restore an older revision'), run: () => setRevisionsOpen(true) },
     { id: 'shortcuts', label: t('Show keyboard shortcuts'), run: () => setHelpOpen(true) },
-  ].map((action) => ({ ...action, shortcut: formatShortcut(shortcuts[action.id]) })), [canHideSource, createDocument, createManualSnapshot, downloadHtml, downloadSource, downloadProject, downloadWorkspace, enterFocus, exitFocus, focusMode, loadFile, mode, runInSource, saveDocument, saveFile, setDocumentsOpen, shortcuts, showNotice, showVisualSource, syncEnabled, t, toggleSource, typewriterMode])
+  ].map((action) => ({ ...action, shortcut: formatShortcut(shortcuts[action.id]) })), [canHideSource, createDocument, createManualSnapshot, downloadHtml, downloadSource, downloadProject, downloadWorkspace, enterFocus, exitFocus, focusMode, loadFile, mode, runInSource, saveDocument, saveFile, searchDocument, setDocumentsOpen, shortcuts, showNotice, showVisualSource, syncEnabled, t, toggleSource, typewriterMode])
 
   useEffect(() => {
     if (!hydrated) return
@@ -1123,6 +1130,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return
       const target = event.target as HTMLElement | null
       if (target?.closest('dialog[open], [role="dialog"]')) return
+      if (event.key === 'Escape' && target?.closest('.visual-search')) return
       if (event.key === 'Escape' && document.querySelector('.menu-wrap > button[aria-expanded="true"]')) return
       const shortcut = shortcutFromEvent(event)
       const isTyping = Boolean(target?.closest('input, select, textarea, [contenteditable], .cm-editor'))
@@ -1296,10 +1304,10 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
         }} aria-label={t('Resize editor and preview')} title={t('Drag or use arrow keys to resize')}><ArrowLeftRight size={14} aria-hidden="true" /></button>
 
         <section id="workspace-preview" role="tabpanel" aria-labelledby="mobile-tab-preview" aria-label={t('Preview')} className="pane pane--preview" style={{ flex: `${100 - split} 1 0` }} inert={documentBusy} onFocusCapture={(event) => {
-          if ((event.target as Element).closest('.markdown-body, .markdown-block-controls')) writingPaneRef.current = 'preview'
+          if ((event.target as Element).closest('.markdown-body, .markdown-block-controls, .html-preview-pane, .html-preview-frame')) writingPaneRef.current = 'preview'
         }}>
           <header className="pane-header preview-header"><div className="pane-title"><Eye size={16} aria-hidden="true" />{t('Preview')}</div></header>
-          {mode === 'html' ? <HtmlPreview key={documentId} ref={htmlPreviewRef} value={markdown} onTemplates={() => setTemplatesOpen(true)} onFollowLink={openLinkedDocument} onEscape={() => setFocusMode(false)} onChange={changeVisualHtml} onSave={() => void saveDocument()} onOpenFile={(file) => void loadFile(file)} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} /> : <PreviewPane key={documentId} ref={previewRef} mode={mode} markdown={visualEditing ? markdown : deferredMarkdown} theme={theme} markdownFontSize={previewTypography.markdownFontSize} mermaidFontSize={previewTypography.mermaidFontSize} assetVersion={assetVersion} onScrollLine={handlePreviewScroll} onLayout={handlePreviewLayout} onSourceLine={jumpToLine} onEditTable={editPreviewTable} onResizeTable={resizePreviewTable} editing={visualEditing} onVisualChange={changeVisualMarkdown} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} />}
+          {mode === 'html' ? <HtmlPreview key={documentId} ref={htmlPreviewRef} value={markdown} searchShortcut={shortcuts.search} onTemplates={() => setTemplatesOpen(true)} onFollowLink={openLinkedDocument} onEscape={() => setFocusMode(false)} onChange={changeVisualHtml} onSave={() => void saveDocument()} onOpenFile={(file) => void loadFile(file)} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} /> : <PreviewPane key={documentId} ref={previewRef} mode={mode} markdown={visualEditing ? markdown : deferredMarkdown} theme={theme} markdownFontSize={previewTypography.markdownFontSize} mermaidFontSize={previewTypography.mermaidFontSize} assetVersion={assetVersion} onScrollLine={handlePreviewScroll} onLayout={handlePreviewLayout} onSourceLine={jumpToLine} onEditTable={editPreviewTable} onResizeTable={resizePreviewTable} editing={visualEditing} onVisualChange={changeVisualMarkdown} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} />}
         </section>
 
         {dragActive ? <div className="drop-target" aria-hidden="true"><Paperclip size={34} /><strong>{t('Drop to open or insert files')}</strong><span>{t('Markdown, text, Mermaid, Word (.docx), HTML, project ZIP, and media')}</span></div> : null}

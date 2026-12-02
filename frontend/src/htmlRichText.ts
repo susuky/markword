@@ -768,6 +768,9 @@ export function installHtmlRichText(document: Document, model: Model, options: {
   update()
   return {
     format,
+    sync(hosts: HTMLElement[]) {
+      for (const host of new Set(hosts)) syncHost(model, host)
+    },
     finishComposition() {
       composingSelection = null
       if (compositionChangedStructure) return true

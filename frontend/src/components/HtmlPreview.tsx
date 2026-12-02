@@ -21,6 +21,9 @@ import { installHtmlCanvas, placeHtmlBlock } from '../htmlCanvas'
 import { HtmlVisualPanel } from './HtmlVisualPanel'
 import { createHtmlVisual, defaultHtmlVisual, readHtmlVisual, type HtmlVisualSpec } from '../htmlVisuals'
 import { documentIdFromUrl } from '../documentSearch'
+import { VisualSearch } from './VisualSearch'
+import { replaceVisualMatches, type VisualMatch } from '../visualSearch'
+import { DEFAULT_SHORTCUTS, shortcutFromEvent } from '../shortcuts'
 import { prepareHtmlDocumentExport } from '../htmlDocumentExport'
 
 const BLOCK_ATTRIBUTE = 'data-markword-edit-block'
@@ -106,9 +109,9 @@ function restoreFrameFocus(document: Document, bookmark: FrameFocus) {
   document.getSelection()?.addRange(range)
 }
 
-export type HtmlPreviewHandle = { flush: () => Promise<string>; captureExport: () => Promise<string> }
+export type HtmlPreviewHandle = { flush: () => Promise<string>; search: () => void; captureExport: () => Promise<string> }
 
-export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRedo, onTemplates, onFollowLink, onEscape, ref }: { ref?: Ref<HtmlPreviewHandle>; value: string; onChange: (value: string, target?: Element, previous?: string) => void; onSave: () => void; onOpenFile: (file: File) => void; onUndo: () => void; onRedo: () => void; onTemplates?: () => void; onFollowLink?: (href: string) => void; onEscape?: () => void }) {
+export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRedo, onTemplates, onFollowLink, onEscape, searchShortcut = DEFAULT_SHORTCUTS.search, ref }: { ref?: Ref<HtmlPreviewHandle>; searchShortcut?: string; value: string; onChange: (value: string, target?: Element, previous?: string) => void; onSave: () => void; onOpenFile: (file: File) => void; onUndo: () => void; onRedo: () => void; onTemplates?: () => void; onFollowLink?: (href: string) => void; onEscape?: () => void }) {
   const { locale, t } = useI18n()
   const frameRef = useRef<HTMLIFrameElement>(null)
   const richTextRef = useRef<ReturnType<typeof installHtmlRichText> | null>(null)
@@ -148,6 +151,12 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
   const [rendering, setRendering] = useState(false)
   const [confirmStatic, setConfirmStatic] = useState(false)
   const [outlineSearch, setOutlineSearch] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchRequest, setSearchRequest] = useState(0)
+  const [searchVersion, setSearchVersion] = useState(0)
+  const searchRoot = useCallback(() => frameRef.current?.contentDocument?.body ?? null, [])
+  const searchableText = useCallback((node: Text) => Boolean(node.parentElement?.closest('[data-markword-edit-rich], [data-markword-edit-text]')), [])
+  const searchActionRef = useRef({ open: () => {}, shortcut: searchShortcut })
   const [tableSelection, setTableSelection] = useState<TableSelection | null>(null)
   const tableSelectionRef = useRef(tableSelection)
   tableSelectionRef.current = tableSelection
@@ -181,7 +190,18 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
       : await renderHtmlDocument(await inlineHtmlAssets(source, await listAssets(), '', { forPreview: true }))
     return prepareHtmlDocumentExport(snapshot.html)
   }
-  useImperativeHandle(ref, () => ({ flush: flushRuntime, captureExport }))
+  const openSearch = () => {
+    void (async () => {
+      if (runtimeRef.current) { await flushRuntime(); snapshotRef.current = null }
+      setInteractive(false)
+      setSettingsOpen(false)
+      setLink(null)
+      setSearchOpen(true)
+      setSearchRequest(value => value + 1)
+    })().catch(cause => setError(cause instanceof Error ? cause.message : 'Could not save. Try again.'))
+  }
+  searchActionRef.current = { open: openSearch, shortcut: searchShortcut }
+  useImperativeHandle(ref, () => ({ flush: flushRuntime, search: openSearch, captureExport }))
 
 
 
@@ -222,6 +242,26 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
     modelSourceRef.current = source
     changeRef.current(source, undefined, previous)
   }, [])
+
+  const replaceMatches = (matches: VisualMatch[], replacement: string) => {
+    const model = modelRef.current
+    if (!model || !matches.length) return false
+    const hosts = new Set<HTMLElement>()
+    const fields = new Set<HTMLElement>()
+    for (const match of matches) for (const part of match.parts) {
+      const host = part.node.parentElement?.closest<HTMLElement>('[data-markword-edit-rich]')
+      const field = part.node.parentElement?.closest<HTMLElement>('[data-markword-edit-text]')
+      if (host) hosts.add(host)
+      else if (field && model.texts.has(field.getAttribute('data-markword-edit-text')!)) fields.add(field)
+      else return false
+    }
+    replaceVisualMatches(matches, replacement)
+    richTextRef.current?.sync([...hosts])
+    for (const field of fields) model.texts.get(field.getAttribute('data-markword-edit-text')!)!.textContent = field.textContent ?? ''
+    publish()
+    setBlocks(model.blocks.map(block => ({ ...block, label: getHtmlBlockLabel(model.elements.get(block.id)!) })))
+    return true
+  }
 
   const edit = (operation: (element: HTMLElement) => HTMLElement | null | void) => {
     const element = selection && modelRef.current?.elements.get(selection.id)
@@ -279,6 +319,7 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
       const document = frame.contentDocument
       if (!document) return
       frameDocumentRef.current = document
+      setSearchVersion(version => version + 1)
       const style = document.createElement('style')
       style.textContent = `[${SELECTED_ATTRIBUTE}]{outline:2px solid #167469!important;outline-offset:-2px!important}`
       document.head.append(style)
@@ -393,6 +434,16 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
       field.blur()
       }
       const keydown = (event: KeyboardEvent) => {
+        if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
+          const shortcut = shortcutFromEvent(event)
+          if (searchActionRef.current.shortcut && shortcut === searchActionRef.current.shortcut) {
+            event.preventDefault()
+            event.stopPropagation()
+            searchActionRef.current.open()
+            return
+          }
+          if (shortcut === DEFAULT_SHORTCUTS.search) { event.preventDefault(); return }
+        }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
           event.preventDefault()
           actionsRef.current.onSave()
@@ -759,6 +810,7 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
       {!interactive && visualSpec && selectedVisual && <button type="button" className="toolbar-button" aria-label={t('Edit diagram')} onClick={() => setVisualEditor({ spec: visualSpec, target: selectedVisual, anchor: null })}><Pencil size={17} aria-hidden="true" /><span>{t('Edit diagram')}</span></button>}
       {!interactive && selection && <button type="button" className="toolbar-button html-settings-toggle" aria-label={t('Block settings')} aria-expanded={settingsOpen} aria-controls="html-block-settings" onClick={() => setSettingsOpen((open) => !open)}><Settings2 size={17} aria-hidden="true" /><span>{t('Block settings')}</span></button>}
     </div>
+    <VisualSearch open={searchOpen && !interactive} request={searchRequest} version={`${searchVersion}:${value}`} getRoot={searchRoot} acceptText={searchableText} onReplace={replaceMatches} onClose={() => setSearchOpen(false)} />
     {!interactive && <HtmlTextToolbar selection={textSelection} onCommand={(command, value) => richTextRef.current?.format(command, value)} />}
     {visualEditor && <HtmlVisualPanel initial={visualEditor.spec} onApply={applyVisual} onClose={() => setVisualEditor(null)} />}
     {confirmStatic && <Modal className="html-static-dialog" label={t('Create static copy')} onClose={() => setConfirmStatic(false)}>

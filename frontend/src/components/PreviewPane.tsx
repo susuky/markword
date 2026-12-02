@@ -28,8 +28,11 @@ import { blockAction, documentBlocks, foldBlock } from '../blockOperations'
 import { prepareTableResize } from '../previewTableResize'
 import type { TableLayout } from '../tableLayout'
 import { textChanges } from '../textChanges'
+import { VisualSearch } from './VisualSearch'
+import { replaceVisualMatches, type VisualMatch } from '../visualSearch'
 
 export interface PreviewHandle {
+  search: () => void
   scrollToLine: (line: number, atEnd?: boolean) => void
   addBlock: (position?: number) => void
 }
@@ -47,7 +50,7 @@ interface PreviewPaneProps {
   onEditTable?: (line: number) => void
   onResizeTable?: (line: number, layout: TableLayout, source: string) => boolean
   editing?: boolean
-  onVisualChange?: (next: string, previous: string, target: Element) => boolean
+  onVisualChange?: (next: string, previous: string, target: Element | null) => boolean
   onUndo?: () => void
   onRedo?: () => void
 }
@@ -242,6 +245,27 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
   const [inlineUrl, setInlineUrl] = useState('')
   const [inlineLinkError, setInlineLinkError] = useState(false)
   const inlineFocusRef = useRef<InlineFocus | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchRequest, setSearchRequest] = useState(0)
+  const searchRoot = useCallback(() => contentRef.current, [])
+  const openSearch = useCallback(() => {
+    contentRef.current?.querySelector<HTMLTextAreaElement>('[data-markdown-code-input]')?.blur()
+    setInlineSelection(null)
+    setSearchOpen(true)
+    setSearchRequest(value => value + 1)
+  }, [])
+  const replaceMatches = (matches: VisualMatch[], replacement: string) => {
+    const model = editingModelRef.current
+    if (!model || !matches.length) return false
+    replaceVisualMatches(matches, replacement)
+    const accepted = model.updateMany(matches.map(match => match.element), (next, previous) => changeRef.current?.(next, previous, null) ?? false)
+    if (accepted) {
+      emittedRef.current = null
+      inlineFocusRef.current = null
+      setStructureVersion(value => value + 1)
+    }
+    return accepted
+  }
   const openBlockMenu = useCallback((target: HTMLElement | null, replace = false, position?: { offset: number; source: string }) => {
     blockMenuReturnRef.current = document.activeElement as HTMLElement | null
     setBlockMenu({ target, replace, position })
@@ -390,6 +414,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
   }, [rendering, markdownFontSize, mermaidFontSize, theme])
 
   useImperativeHandle(ref, () => ({
+    search: openSearch,
     addBlock(position) { openBlockMenu(position === undefined && activeBlockRef.current?.isConnected ? activeBlockRef.current : null, false, position === undefined ? undefined : { offset: position, source: markdown }) },
     scrollToLine(line, atEnd = false) {
       const scroll = scrollRef.current
@@ -399,7 +424,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
       scroll.scrollTop = atEnd ? maxScroll : lineToPreviewOffset(line, readAnchors(), maxScroll)
       window.setTimeout(() => { suppressScrollRef.current = false }, 100)
     },
-  }), [readAnchors, openBlockMenu, markdown])
+  }), [readAnchors, openBlockMenu, markdown, openSearch])
 
   useEffect(() => {
     setLightboxMedia(null)
@@ -1036,6 +1061,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
         {linkError && <p id="markdown-link-error" role="alert">{t('Enter a valid address, such as https://example.com.')}</p>}
         {linkOpenDeferred && <p role="alert">{t('The file has not been opened. Apply or cancel this edit, then open the file again.')}</p>}
       </form> : null}
+      <VisualSearch open={searchOpen} request={searchRequest} version={rendering} getRoot={searchRoot} onReplace={replaceMatches} onClose={() => setSearchOpen(false)} />
       <div className="preview-scroll" ref={scrollRef} onScroll={handleScroll} style={{ '--preview-page': THEME_META[theme].background } as CSSProperties}>
         {markdown.trim() || editing ? (
           <article

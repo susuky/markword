@@ -1,5 +1,8 @@
 import { htmlToMarkdown, summaryToMarkdown } from './htmlToMarkdown'
 import { renderMarkdown } from './markdown'
+import { EditorState } from '@codemirror/state'
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { tableAtPosition, tableMarkdown } from './tableEditing'
 
 const TEXT_SELECTOR = '[data-markdown-edit-text]'
 // Keep generated content and its source intact. Tables have their own editor.
@@ -88,7 +91,7 @@ export function prepareMarkdownEditing(root: HTMLElement, initialSource: string,
     element.querySelectorAll<HTMLInputElement>('.task-list-checkbox').forEach((checkbox) => { checkbox.disabled = false })
   }
 
-  return {
+  const model = {
     contains(element: Element) { return blocks.some((block) => block.element.contains(element)) },
     update(target: Element, onChange: (next: string, previous: string) => boolean) {
       const index = blocks.findIndex((block) => block.element.contains(target))
@@ -154,6 +157,66 @@ export function prepareMarkdownEditing(root: HTMLElement, initialSource: string,
       source = next
       return true
     },
+    updateMany(targets: Element[], onChange: (next: string, previous: string) => boolean): boolean {
+      const previous = source
+      const changed = blocks.filter(block => targets.some(target => block.element.contains(target)))
+      for (const block of changed) model.update(block.element, () => true)
+      const extras = new Set<HTMLElement>()
+      for (const target of targets) {
+        if (changed.some(block => block.element.contains(target))) continue
+        const table = target.closest<HTMLElement>('table[data-source-start]')
+        if (table) { extras.add(table); continue }
+        let element = target.closest<HTMLElement>('[data-source-start]')
+        if (!element) continue
+        let parent = element.parentElement?.closest<HTMLElement>('[data-source-start]')
+        while (parent && root.contains(parent) && parent.matches('p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table')) {
+          element = parent
+          parent = element.parentElement?.closest<HTMLElement>('[data-source-start]')
+        }
+        extras.add(element)
+      }
+      const offsets = [0]
+      for (let index = 0; index < source.length; index++) if (source[index] === '\n') offsets.push(index + 1)
+      const replacements: { from: number; to: number; insert: string }[] = []
+      for (const element of extras) {
+        if ([...extras].some(parent => parent !== element && parent.contains(element))) continue
+        const from = offsets[Number(element.dataset.sourceStart) - 1] ?? source.length
+        if (element.matches('table')) {
+          const table = element as HTMLTableElement
+          const edit = tableAtPosition(EditorState.create({ doc: source, extensions: [markdown({ base: markdownLanguage })] }), from)
+          if (!edit) continue
+          const cells = new Set(targets.filter(target => table.contains(target)).map(target => target.closest('th,td')).filter((cell): cell is HTMLTableCellElement => Boolean(cell)))
+          for (const cell of cells) {
+            const row = Array.from(table.rows).indexOf(cell.parentElement as HTMLTableRowElement)
+            if (row < 0 || !edit.data.rows[row]) continue
+            const content = document.createElement('div')
+            content.innerHTML = cell.innerHTML
+            edit.data.rows[row][cell.cellIndex] = htmlToMarkdown(content, true)
+          }
+          const insert = tableMarkdown(edit.data, edit.prefix, edit.continuation)
+          replacements.push({ from: edit.from, to: edit.to, insert: source.includes('\r\n') ? insert.replaceAll('\n', '\r\n') : insert })
+          continue
+        }
+        const to = offsets[Number(element.dataset.sourceEnd)] ?? source.length
+        const clone = element.cloneNode(true) as HTMLElement
+        clone.querySelectorAll('button,[data-markdown-code-input],.footnote-backref').forEach(control => control.remove())
+        clone.querySelectorAll<HTMLElement>('[data-asset-path]').forEach(asset => {
+          asset.setAttribute(asset.matches('a') ? 'href' : 'src', asset.dataset.assetPath!)
+        })
+        const container = document.createElement('div')
+        container.append(clone)
+        const original = source.slice(from, to)
+        const footnote = original.match(/^([ \t]*\[\^[^\]\n]+\]:[ \t]*)/)
+        if (footnote) container.replaceChildren(...clone.childNodes)
+        const converted = footnote ? footnote[1] + htmlToMarkdown(container, true).replace(/\n/g, '\n    ') : element.matches('summary') ? summaryToMarkdown(clone, true)
+          : element.matches('pre') ? fencedCode(original, clone.querySelector('code')?.textContent ?? '') ?? htmlToMarkdown(container, true)
+            : htmlToMarkdown(container, true)
+        const definitions = footnote ? '' : original.match(/^[ \t]*(?:>[ \t]*)*\[[^\]\n]+\]:[^\n]*(?:\r?\n|$)/gm)?.join('') ?? ''
+        replacements.push({ from, to, insert: converted + (definitions ? '\n\n' + definitions : '') + (original.match(/(?:\r?\n[ \t]*)+$/)?.[0] ?? '') })
+      }
+      for (const edit of replacements.sort((a, b) => b.from - a.from)) source = source.slice(0, edit.from) + edit.insert + source.slice(edit.to)
+      return onChange(source, previous)
+    },
     dispose() {
       root.querySelectorAll(TEXT_SELECTOR).forEach((element) => element.replaceWith(...element.childNodes))
       root.querySelectorAll('[data-markdown-edit-code]').forEach((code) => {
@@ -163,4 +226,5 @@ export function prepareMarkdownEditing(root: HTMLElement, initialSource: string,
       root.querySelectorAll<HTMLInputElement>('.task-list-checkbox').forEach((checkbox) => { checkbox.disabled = true })
     },
   }
+  return model
 }
