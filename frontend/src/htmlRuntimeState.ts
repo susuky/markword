@@ -30,7 +30,7 @@ function serialize(document: Document) {
 }
 
 function readState(element: Element, target: SavedState): SavedState {
-  if (target.children !== undefined) return { ...target, children: editedRegionHtml(element) }
+  if (target.children !== undefined) return { ...target, children: editedRegionHtml(element, true) }
   if (target.html !== undefined) return { ...target, html: element.innerHTML }
   if (element.tagName === 'SELECT') {
     const occurrences = new Map<string, number>()
@@ -132,13 +132,13 @@ function restoreSavedState() {
 
 // Editable and scripted regions can gain or lose whole child elements.
 // Persist their markup without the sandbox's source-binding attributes.
-function editedRegionHtml(live: Element) {
+function editedRegionHtml(live: Element, preserveGraphics = false) {
   const copy = live.cloneNode(true) as Element
   copy.querySelectorAll('[' + SOURCE_ATTRIBUTE + ']').forEach(child => child.removeAttribute(SOURCE_ATTRIBUTE))
   copy.querySelectorAll('input[type=password], input[type=file]').forEach(input => input.removeAttribute('value'))
   const sanitized = DOMPurify.sanitize(copy, {
     RETURN_DOM: true,
-    USE_PROFILES: { html: true },
+    USE_PROFILES: preserveGraphics ? { html: true, svg: true, svgFilters: true, mathMl: true } : { html: true },
     ADD_ATTR: ['contenteditable'],
     FORBID_TAGS: ['script', 'style', 'link', 'meta', 'base', 'iframe', 'object', 'embed'],
     FORBID_ATTR: [SOURCE_ATTRIBUTE],
