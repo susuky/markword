@@ -736,6 +736,8 @@ const ZH_TW: Record<string, string> = {
   "Table row": "選取列",
   "Table column": "選取欄",
   "Row above": "上方插入列",
+  "More table tools": "更多表格工具",
+  "Less table tools": "收合表格工具",
   "Column before": "左側插入欄",
   "Delete row": "刪除列",
   "Delete column": "刪除欄",

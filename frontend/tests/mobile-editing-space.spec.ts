@@ -33,14 +33,16 @@ test('table settings preserve the canvas and stay usable with a short mobile vie
   await frame.locator('td').first().tap()
   if (!await settings.isVisible()) await page.getByRole('button', { name: 'Block settings', exact: true }).tap()
   await expect(settings).toBeVisible()
-  expect((await canvas.boundingBox())!.height).toBeGreaterThanOrEqual(270)
-  expect((await settings.boundingBox())!.height).toBeGreaterThanOrEqual(120)
+  expect((await canvas.boundingBox())!.height).toBeGreaterThanOrEqual(385)
+  expect((await settings.boundingBox())!.height).toBe(60)
   expect((await canvas.boundingBox())!.height).toBeGreaterThan((await settings.boundingBox())!.height * 1.5)
   await expect(settings.getByRole('button', { name: 'Add row', exact: true })).toBeInViewport()
   await settings.getByRole('button', { name: 'Add row', exact: true }).tap()
   await expect(frame.locator('tr')).toHaveCount(3)
   await settings.getByRole('button', { name: 'Add column', exact: true }).tap()
   await expect(frame.locator('tr').first().locator('td')).toHaveCount(3)
+  await expect(settings.getByRole('button', { name: 'Delete column', exact: true })).toBeHidden()
+  await settings.getByRole('button', { name: 'More table tools', exact: true }).tap()
   await settings.getByRole('button', { name: 'Delete column', exact: true }).tap()
   await expect(frame.locator('tr').first().locator('td')).toHaveCount(2)
   await settings.getByRole('combobox', { name: 'Table row', exact: true }).selectOption('0')
@@ -50,13 +52,22 @@ test('table settings preserve the canvas and stay usable with a short mobile vie
   await expect(frame.locator('tr').first().locator('td')).toHaveAttribute('colspan', '2')
   await settings.getByRole('button', { name: 'Split cell', exact: true }).tap()
   await expect(frame.locator('tr').first().locator('td')).toHaveCount(2)
+  await settings.getByRole('button', { name: 'Less table tools', exact: true }).tap()
   await page.screenshot({ path: testInfo.outputPath('mobile-table-360x640.png') })
 
   await page.setViewportSize({ width: 360, height: 390 })
   await expect(page.locator('.app-shell')).toHaveAttribute('data-short-viewport', 'true')
-  expect((await canvas.boundingBox())!.height).toBeGreaterThanOrEqual(185)
-  expect((await settings.boundingBox())!.height).toBeGreaterThanOrEqual(100)
+  const compactHeight = (await canvas.boundingBox())!.height
+  expect(compactHeight).toBeGreaterThanOrEqual(235)
+  expect((await settings.boundingBox())!.height).toBe(60)
   expect((await page.locator('.app-shell').boundingBox())!.height).toBe(390)
+  await settings.getByRole('button', { name: 'More table tools', exact: true }).tap()
+  await expect(settings.getByRole('combobox', { name: 'Table column', exact: true })).toBeVisible()
+  const expandedHeight = (await canvas.boundingBox())!.height
+  expect(expandedHeight).toBeGreaterThanOrEqual(185)
+  expect(compactHeight - expandedHeight).toBeGreaterThanOrEqual(50)
+  await testInfo.attach('table-canvas-height', { body: JSON.stringify({ viewport: '360x390', compact: compactHeight, expanded: expandedHeight }), contentType: 'application/json' })
+  await settings.getByRole('button', { name: 'Less table tools', exact: true }).tap()
   await settings.getByRole('button', { name: 'Add row', exact: true }).tap()
   await expect(frame.locator('tr')).toHaveCount(4)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
@@ -91,7 +102,7 @@ test('table settings preserve the canvas and stay usable with a short mobile vie
 })
 
 // Mobile browsers can shrink the visual viewport without changing the layout viewport.
-test('the keyboard viewport keeps table settings and a usable canvas in view', async ({ page }) => {
+test('the keyboard viewport keeps table settings and a usable canvas in view', async ({ page }, testInfo) => {
   const frame = page.frameLocator('iframe[title="HTML page preview"]')
   const settings = page.getByRole('complementary', { name: 'Block settings', exact: true })
   await frame.locator('td').first().tap()
@@ -102,10 +113,11 @@ test('the keyboard viewport keeps table settings and a usable canvas in view', a
   })
   await expect(page.locator('.app-shell')).toHaveAttribute('data-short-viewport', 'true')
   expect((await page.locator('.app-shell').boundingBox())!.height).toBe(390)
-  expect((await page.locator('iframe[title="HTML page preview"]').boundingBox())!.height).toBeGreaterThanOrEqual(185)
-  expect((await settings.boundingBox())!.height).toBeGreaterThanOrEqual(100)
+  expect((await page.locator('iframe[title="HTML page preview"]').boundingBox())!.height).toBeGreaterThanOrEqual(235)
+  expect((await settings.boundingBox())!.height).toBe(60)
   await settings.getByRole('button', { name: 'Add row', exact: true }).tap()
   await expect(frame.locator('tr')).toHaveCount(3)
+  await page.screenshot({ path: testInfo.outputPath('mobile-table-keyboard.png') })
 })
 
 

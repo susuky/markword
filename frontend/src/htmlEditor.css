@@ -139,5 +139,25 @@
   .html-block-settings[data-table=true] > header { order:0; }
   .html-block-settings[data-table=true] > .html-block-fields { order:1; flex:none; padding-top:8px; }
   .html-block-settings[data-table=true] > .html-block-actions { order:2; flex:none; }
-  .html-block-settings[data-table=true] .html-table-buttons:first-child { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
+
+/* Keep the everyday table actions beside the canvas on a phone. */
+.html-table-details { display: contents; }
+.html-table-buttons > .html-table-more { display: none; }
+@media (max-width:900px) {
+@container html-editor (max-width:640px) {
+  .html-table-quick-actions { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 44px; }
+  .html-table-buttons > .html-table-more { display: flex; padding: 0; }
+  .html-table-details { display: none; }
+  .html-table-tools[data-expanded=true] > .html-table-details { display: contents; }
+  .app-shell:not(.is-focus-mode) .html-workbench.has-settings:has(.html-block-settings[data-table=true] .html-table-tools[data-expanded=false]) { grid-template-rows: minmax(0,1fr) 60px; }
+  .html-block-settings[data-table=true]:has(.html-table-tools[data-expanded=false]) { position: relative; overflow: hidden; }
+  .html-block-settings[data-table=true]:has(.html-table-tools[data-expanded=false]) > header { position: absolute; top: 7px; right: 4px; width: 44px; padding: 0; }
+  .html-block-settings[data-table=true]:has(.html-table-tools[data-expanded=false]) > header > :not(button) { display: none; }
+  .html-block-settings[data-table=true]:has(.html-table-tools[data-expanded=false]) > header button { width: 44px; }
+  .html-block-settings[data-table=true]:has(.html-table-tools[data-expanded=false]) > .html-block-fields { padding: 7px 52px 7px 8px; }
+  .html-block-settings[data-table=true]:has(.html-table-tools[data-expanded=false]) > .html-block-actions,
+  .html-block-settings[data-table=true]:has(.html-table-tools[data-expanded=false]) > .html-block-fields > :not(.html-table-tools) { display: none; }
+}
 }
