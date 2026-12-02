@@ -48,9 +48,16 @@ export default function Workspace() {
   }, [])
   const selectDocument = useCallback((id: string) => {
     try { savePreference('active-document', id) } catch { /* The document can still be opened. */ }
-    if (documentIdFromUrl() !== id) window.history.pushState(null, '', documentUrl(id))
+    if (documentIdFromUrl() !== id) {
+      // The initial workspace URL may not name its document. Record the
+      // document being left so Back can reopen it instead of staying on the new one.
+      if (!documentIdFromUrl() && selection) {
+        window.history.replaceState(null, '', documentUrl(selection))
+      }
+      window.history.pushState(null, '', documentUrl(id))
+    }
     setSelection(id)
-  }, [])
+  }, [selection])
   const getLinkedFile = useCallback((id: string) => linkedFiles.current.get(id) ?? null, [])
   const rememberLinkedFile = useCallback((id: string, file: LinkedFile | null) => {
     if (file) linkedFiles.current.set(id, file)
