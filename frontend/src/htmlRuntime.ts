@@ -63,6 +63,11 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
       send({ channel, kind: 'shortcut', key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey }, '*');
     }, true);
     const originals = new Map([document.body, ...document.body.querySelectorAll('[' + sourceAttribute + ']')].map(element => [element.getAttribute(sourceAttribute), element]));
+    const savedControlKeys = new Map();
+    document.querySelectorAll('input, textarea, select').forEach(control => {
+      const key = control.getAttribute('data-markword-saved-key');
+      if (key && !savedControlKeys.has(key)) savedControlKeys.set(key, control);
+    });
     window.addEventListener('message', event => {
       if (event.source === parent && event.data?.channel === channel && event.data.kind === 'ping') send({ channel, kind: 'pong', sequence: event.data.sequence }, '*');
     });
@@ -106,6 +111,21 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
     };
     const capture = (requestId) => {
       record(observer.takeRecords());
+      // The key travels with a generated control when its row moves or is
+      // reopened on another device. Authored paths agree on the first save.
+      document.querySelectorAll('input:not([type=file]):not([type=password]), textarea, select').forEach(control => {
+        const existing = control.getAttribute('data-markword-saved-key');
+        const owner = existing && savedControlKeys.get(existing);
+        if (existing && (!owner?.isConnected || owner === control)) { savedControlKeys.set(existing, control); return; }
+        const source = control.getAttribute(sourceAttribute);
+        const authored = source !== null && originals.get(source) === control;
+        const id = control.id && document.querySelectorAll('#' + CSS.escape(control.id)).length === 1 ? control.id : null;
+        const base = authored ? 'source-' + source : id ? 'id-' + id : 'runtime-' + (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2));
+        let key = base, suffix = 1;
+        while (savedControlKeys.get(key)?.isConnected && savedControlKeys.get(key) !== control) key = base + '-' + ++suffix;
+        control.setAttribute('data-markword-saved-key', key);
+        savedControlKeys.set(key, control);
+      });
       const copy = document.documentElement.cloneNode(true);
       const liveSources = document.querySelectorAll('[' + sourceAttribute + ']');
       copy.querySelectorAll('[' + sourceAttribute + ']').forEach((element, index) => {
