@@ -1,6 +1,6 @@
 """Request and response models for the Markword API."""
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Literal
 
 from backend.themes import THEMES
@@ -25,19 +25,26 @@ class AnalyzeResponse(BaseModel):
 
 
 class ExportRequest(BaseModel):
-    markdown: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH)
+    markdown: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT_LENGTH)
+    html: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT_LENGTH)
     theme: str = "Light"
     style: str = Field(default="Classic", description="HTML/PDF layout; Word supports only Classic")
     page_size: Literal['A4', 'Letter'] | None = None
     margin_mm: float | None = Field(default=None, ge=10, le=40, allow_inf_nan=False)
     font_size: float | None = Field(default=None, ge=12, le=24, allow_inf_nan=False)
 
-    @field_validator("markdown")
+    @field_validator("markdown", "html")
     @classmethod
-    def markdown_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("markdown must not be blank")
+    def source_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("document content must not be blank")
         return value
+
+    @model_validator(mode="after")
+    def exactly_one_source(self):
+        if (self.markdown is None) == (self.html is None):
+            raise ValueError("provide exactly one of markdown or html")
+        return self
 
     @field_validator("theme")
     @classmethod

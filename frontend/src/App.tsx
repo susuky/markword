@@ -853,18 +853,22 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   }
 
   const handleExport = useCallback(async (format: 'pdf' | 'docx') => {
-    if (IS_STATIC_DEPLOYMENT || mode === 'html' || !markdown.trim() || exporting) return
+    if (IS_STATIC_DEPLOYMENT || !markdown.trim() || exporting) return
     setExporting(format)
     setNotice('')
     try {
-      await exportDocument(format, documentAsMarkdown(markdown, mode), theme, exportStyle, exportSettings, documentTitle(markdown, name))
+      const source = mode === 'html'
+        ? await htmlPreviewRef.current!.captureExport()
+        : await readCurrentSource()
+      const content = mode === 'html' ? { html: source } : { markdown: documentAsMarkdown(source, mode) }
+      await exportDocument(format, content, theme, exportStyle, exportSettings, documentTitle(source, name))
       showNotice(t('{format} download started', { format: format.toUpperCase() }))
     } catch (error) {
       showNotice(error instanceof Error ? error.message : t('Export failed. Please try again.'))
     } finally {
       setExporting(null)
     }
-  }, [exportSettings, exportStyle, exporting, markdown, mode, name, showNotice, t, theme])
+  }, [exportSettings, exportStyle, exporting, markdown, mode, name, readCurrentSource, showNotice, t, theme])
 
   const createManualSnapshot = useCallback(async () => {
     try {
@@ -1318,7 +1322,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       <CommandPalette open={commandOpen} actions={commandActions.filter((action) => action.id !== 'commands')} onClose={() => setCommandOpen(false)} />
       {templatesOpen && <TemplatePicker onChoose={template => void createFromTemplate(template)} onClose={() => setTemplatesOpen(false)} />}
       {helpOpen && <ShortcutHelp open onClose={() => setHelpOpen(false)} actions={commandActions} shortcuts={shortcuts} onChange={updateShortcuts} onReset={() => updateShortcuts({ ...DEFAULT_SHORTCUTS })} />}
-      {exportPreviewOpen ? <ExportPreview markdown={markdown} mode={mode} theme={theme} title={documentTitle(markdown, name)} style={exportStyle} onStyleChange={setExportStyle} settings={exportSettings} onSettingsChange={setExportSettings} mermaidFontSize={previewTypography.mermaidFontSize} onClose={() => setExportPreviewOpen(false)} /> : null}
+      {exportPreviewOpen ? <ExportPreview markdown={markdown} mode={mode} captureHtml={() => htmlPreviewRef.current!.captureExport()} theme={theme} title={documentTitle(markdown, name)} style={exportStyle} onStyleChange={setExportStyle} settings={exportSettings} onSettingsChange={setExportSettings} mermaidFontSize={previewTypography.mermaidFontSize} onClose={() => setExportPreviewOpen(false)} /> : null}
       <AssetPanel
         open={assetsOpen}
         assets={assets}

@@ -21,6 +21,7 @@ import { installHtmlCanvas, placeHtmlBlock } from '../htmlCanvas'
 import { HtmlVisualPanel } from './HtmlVisualPanel'
 import { createHtmlVisual, defaultHtmlVisual, readHtmlVisual, type HtmlVisualSpec } from '../htmlVisuals'
 import { documentIdFromUrl } from '../documentSearch'
+import { prepareHtmlDocumentExport } from '../htmlDocumentExport'
 
 const BLOCK_ATTRIBUTE = 'data-markword-edit-block'
 const SELECTED_ATTRIBUTE = 'data-markword-edit-selected'
@@ -105,7 +106,7 @@ function restoreFrameFocus(document: Document, bookmark: FrameFocus) {
   document.getSelection()?.addRange(range)
 }
 
-export type HtmlPreviewHandle = { flush: () => Promise<string> }
+export type HtmlPreviewHandle = { flush: () => Promise<string>; captureExport: () => Promise<string> }
 
 export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRedo, onTemplates, onFollowLink, onEscape, ref }: { ref?: Ref<HtmlPreviewHandle>; value: string; onChange: (value: string, target?: Element, previous?: string) => void; onSave: () => void; onOpenFile: (file: File) => void; onUndo: () => void; onRedo: () => void; onTemplates?: () => void; onFollowLink?: (href: string) => void; onEscape?: () => void }) {
   const { locale, t } = useI18n()
@@ -172,7 +173,15 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
     if (runtimeRef.current) return acceptRuntimeSnapshot(await runtimeRef.current.capture(), true)
     return valueRef.current
   }
-  useImperativeHandle(ref, () => ({ flush: flushRuntime }))
+  const captureExport = async () => {
+    const source = await flushRuntime()
+    const cached = snapshotRef.current
+    const snapshot = cached?.source === source
+      ? cached.snapshot
+      : await renderHtmlDocument(await inlineHtmlAssets(source, await listAssets(), '', { forPreview: true }))
+    return prepareHtmlDocumentExport(snapshot.html)
+  }
+  useImperativeHandle(ref, () => ({ flush: flushRuntime, captureExport }))
 
 
 

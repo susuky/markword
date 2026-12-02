@@ -52,7 +52,12 @@ def main():
     exporter = export_pdf if sys.argv[1] == 'pdf' else export_word
     try:
         options = {key: payload[key] for key in ('page_size', 'margin_mm', 'font_size') if payload.get(key) is not None}
-        path = exporter(payload['markdown'], payload['theme'], payload['style'], **options)
+        source = payload.get('html')
+        if source is not None:
+            options['source_format'] = 'html'
+        else:
+            source = payload['markdown']
+        path = exporter(source, payload['theme'], payload['style'], **options)
     except FatalURLFetchingError:
         sys.exit(3)
     if not path:

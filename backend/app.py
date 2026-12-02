@@ -30,6 +30,7 @@ from backend.mermaid_renderer import MERMAID_BUNDLE
 from backend.themes import THEMES, Theme
 from backend.export_styles import EXPORT_STYLES, page_settings_css
 from backend.export_markdown import render_export_body
+from backend.export_html import html_export_filename, prepare_html_document, rasterize_word_svgs, word_blocks
 
 EXPORT_DIR = os.path.abspath(
     os.getenv(
@@ -447,7 +448,7 @@ def _render_md_to_html_for_export(md_text: str, theme: Theme, export_style: str 
     return page.replace('</head>', f'<style>{style_css} {settings_css} .math-block {{ text-align:center; }} .math-image {{ object-fit:contain; }} img {{ max-width:100%; }} </style></head>')
 
 
-def export_pdf(md_text: str, theme_name: str = 'Light', export_style: str = 'Classic', *, page_size=None, margin_mm=None, font_size=None) -> str | None:
+def export_pdf(md_text: str, theme_name: str = 'Light', export_style: str = 'Classic', *, page_size=None, margin_mm=None, font_size=None, source_format='markdown') -> str | None:
     '''
     Export markdown text to a PDF file styled with the selected theme.
 
@@ -462,10 +463,15 @@ def export_pdf(md_text: str, theme_name: str = 'Light', export_style: str = 'Cla
         return None
 
     _cleanup_old_exports()
-    filename = _get_export_filename(md_text, ext='pdf')
     theme = THEMES.get(theme_name, THEMES['Light'])
     options = {key: value for key, value in {'page_size': page_size, 'margin_mm': margin_mm, 'font_size': font_size}.items() if value is not None}
-    html_str = _render_md_to_html_for_export(md_text, theme, export_style, **options)
+    if source_format == 'html':
+        document = prepare_html_document(md_text, **options)
+        filename = html_export_filename(document, 'pdf')
+        html_str = str(document)
+    else:
+        filename = _get_export_filename(md_text, ext='pdf')
+        html_str = _render_md_to_html_for_export(md_text, theme, export_style, **options)
 
     tmp_dir = tempfile.mkdtemp(dir=EXPORT_DIR, prefix='pdf_')
     out_path = os.path.join(tmp_dir, filename)
@@ -646,7 +652,7 @@ def _append_node_to_paragraph(
             _set_cjk_font(run)
 
 
-def export_word(md_text: str, theme_name: str = 'Light', export_style: str = 'Classic', *, page_size=None, margin_mm=None, font_size=None) -> str | None:
+def export_word(md_text: str, theme_name: str = 'Light', export_style: str = 'Classic', *, page_size=None, margin_mm=None, font_size=None, source_format='markdown') -> str | None:
     '''
     Export markdown text to a Word (.docx) file styled with the selected theme.
 
@@ -668,7 +674,6 @@ def export_word(md_text: str, theme_name: str = 'Light', export_style: str = 'Cl
         return None
 
     _cleanup_old_exports()
-    filename = _get_export_filename(md_text, ext='docx')
     theme = THEMES.get(theme_name, THEMES['Light'])
     doc = Document()
     section = doc.sections[0]
@@ -690,8 +695,14 @@ def export_word(md_text: str, theme_name: str = 'Light', export_style: str = 'Cl
         rPr.insert(0, rFonts)
     rFonts.set(qn('w:eastAsia'), 'Noto Sans CJK TC')
 
-    body_html = render_export_body(md_text, theme, math_color=f'#{theme.docx_colors.body}').replace('✅', '✓').replace('❌', '✗')
-    soup = BeautifulSoup(body_html, 'html.parser')
+    if source_format == 'html':
+        soup = prepare_html_document(md_text, page_size=page_size, margin_mm=margin_mm, font_size=font_size)
+        rasterize_word_svgs(soup)
+        filename = html_export_filename(soup, 'docx')
+    else:
+        filename = _get_export_filename(md_text, ext='docx')
+        body_html = render_export_body(md_text, theme, math_color=f'#{theme.docx_colors.body}').replace('✅', '✓').replace('❌', '✗')
+        soup = BeautifulSoup(body_html, 'html.parser')
     # Python Markdown emits endnotes in a wrapper; keep their numbered content
     # as ordinary Word blocks rather than dropping the wrapper's children.
     for footnotes in soup.select('div.footnote'):
@@ -743,7 +754,7 @@ def export_word(md_text: str, theme_name: str = 'Light', export_style: str = 'Cl
                         paragraph.add_run().add_break()
                     _append_node_to_paragraph(paragraph, child, theme)
 
-    for element in soup.children:
+    for element in word_blocks(soup.body or soup):
         if isinstance(element, NavigableString):
             text = str(element).strip()
             if text:

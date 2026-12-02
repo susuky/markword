@@ -115,7 +115,7 @@ export function ExportMenu({ mode, disabled, exporting, clientExporting, exportS
           </button>)}</div>
         </details> : null}
         <div className="export-menu__section">
-          {mode !== 'html' ? <button type="button" disabled={disabled} onClick={() => { close(); onPreview() }}><Settings2 size={18} aria-hidden="true" /><span><strong>{t('Export settings and preview')}</strong><small>{t('Check paper size, margins and font size before downloading')}</small></span></button> : null}
+          <button type="button" disabled={disabled} onClick={() => { close(); onPreview() }}><Settings2 size={18} aria-hidden="true" /><span><strong>{t('Export settings and preview')}</strong><small>{t('Check paper size, margins and font size before downloading')}</small></span></button>
           <span>{t('Source and web')}</span>
           {onSaveAs ? <button type="button" disabled={disabled} onClick={() => { close(); onSaveAs() }}><Save size={18} aria-hidden="true" /><span><strong>{t('Save as…')}</strong><small>{t('Choose a file name and location')}</small></span></button> : null}
           <button type="button" disabled={disabled} onClick={() => { close(); onSource() }}><FileDown size={18} aria-hidden="true" /><span><strong>{mode === 'html' ? 'HTML' : t(DOCUMENT_MODES[mode].label)}</strong><small>{t('Keep the editable source')}</small></span></button>
@@ -124,12 +124,12 @@ export function ExportMenu({ mode, disabled, exporting, clientExporting, exportS
           <button type="button" onClick={() => { close(); onWorkspace() }}><Archive size={18} aria-hidden="true" /><span><strong>{t('All documents ZIP')}</strong><small>{t('Documents, folders, tags and local assets')}</small></span></button>
           <button type="button" disabled={disabled} onClick={() => { close(); onHtml() }}><Code2 size={18} aria-hidden="true" /><span><strong>{t('Portable HTML')}</strong><small>{mode === 'html' ? t('Embeds local images, styles and scripts') : t('Embeds the {style} layout, editable source and local assets', { style: t(EXPORT_STYLES[exportStyle].label) })}</small></span></button>
         </div>
-        {mode !== 'html' ? <div className="export-menu__section">
+        <div className="export-menu__section">
           <span>{t('Document formats')}</span>
-          <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} onClick={() => { close(); onExport('pdf') }}><Download size={18} aria-hidden="true" /><span><strong>PDF</strong><small>{IS_STATIC_DEPLOYMENT ? t('Not available here. Download HTML and print to PDF.') : hasAssets ? t('Supports PNG, JPEG, GIF, WebP and BMP images') : t('Uses the {style} print layout', { style: t(EXPORT_STYLES[exportStyle].label) })}</small></span></button>
-          <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} onClick={() => { close(); onExport('docx') }}><FileText size={18} aria-hidden="true" /><span><strong>Word</strong><small>{IS_STATIC_DEPLOYMENT ? t('Word export is not available in this edition.') : hasAssets ? t('Supports PNG, JPEG, GIF, WebP and BMP images') : t('Uses the current palette and remains editable')}</small></span></button>
+          <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} onClick={() => { close(); onExport('pdf') }}><Download size={18} aria-hidden="true" /><span><strong>PDF</strong>{mode !== 'html' || IS_STATIC_DEPLOYMENT ? <small>{IS_STATIC_DEPLOYMENT ? t('Not available here. Download HTML and print to PDF.') : hasAssets ? t('Supports PNG, JPEG, GIF, WebP and BMP images') : t('Uses the {style} print layout', { style: t(EXPORT_STYLES[exportStyle].label) })}</small> : null}</span></button>
+          <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} onClick={() => { close(); onExport('docx') }}><FileText size={18} aria-hidden="true" /><span><strong>Word</strong>{mode !== 'html' || IS_STATIC_DEPLOYMENT ? <small>{IS_STATIC_DEPLOYMENT ? t('Word export is not available in this edition.') : hasAssets ? t('Supports PNG, JPEG, GIF, WebP and BMP images') : t('Uses the current palette and remains editable')}</small> : null}</span></button>
           {hasAssets && !IS_STATIC_DEPLOYMENT ? <span>{t('For video, audio and other attachments, use a ZIP.')}</span> : null}
-        </div> : null}
+        </div>
       </div>}
     </ToolbarMenu>
   )
