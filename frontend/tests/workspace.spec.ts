@@ -102,7 +102,7 @@ test('switching to the HTML editor does not require a late module download', asy
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   await page.goto('/')
-  const content = '<h1>Keep my HTML</h1>'
+  const content = '# Keep my HTML'
   await page.locator('.cm-content').fill(content)
   await expect(page.locator('.save-status')).toHaveText('Saved locally')
   // An open tab can outlive the build that supplied its module URLs.
@@ -115,6 +115,7 @@ test('switching to the HTML editor does not require a late module download', asy
   await expect(page.frameLocator('iframe[title="HTML page preview"]').locator('h1')).toHaveText('Keep my HTML')
   await page.getByRole('button', { name: 'Split', exact: true }).click()
   await page.getByRole('combobox', { name: 'Document mode', exact: true }).selectOption('markdown')
-  await expect(page.locator('.cm-content')).toHaveText(content)
+  await expect(page.locator('.markdown-body h1')).toHaveText('Keep my HTML')
+  await expect(page.locator('.cm-content')).toContainText(content)
   expect(errors).toEqual([])
 })

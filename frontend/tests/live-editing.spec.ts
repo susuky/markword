@@ -25,8 +25,8 @@ test('single-page editing shares preview, undo and persisted source visibility',
   await expect(page.locator('.pane--editor')).toBeHidden()
   await expect(heading).toHaveText('Changed again')
   await heading.press('Control+f')
-  await expect(page.locator('.pane--editor')).toBeVisible()
-  await expect(page.locator('.cm-search input[name=search]')).toBeFocused()
+  await expect(page.locator('.pane--editor')).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'Find in document', exact: true })).toBeFocused()
 })
 
 test('the previous single-pane preference migrates to the shared editable preview', async ({ page }) => {
@@ -61,16 +61,15 @@ test('toolbar collapse reclaims equal space in both panes and survives reload', 
   await expect(page.locator('.preview-scroll')).toHaveJSProperty('clientHeight', before.height)
 })
 
-test('mobile toolbar and preview menus stay reachable when collapsed', async ({ page }) => {
+test('mobile compact tools stay reachable with a saved desktop collapse preference', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
+  await page.addInitScript(() => localStorage.setItem('markword.preference.toolbar-collapsed', 'true'))
   await page.goto('/')
   await page.locator('.cm-content').fill('# Mobile note')
-  await page.getByRole('button', { name: 'Hide toolbar', exact: true }).click()
   await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   await page.locator('.markdown-body h1 [contenteditable]').fill('Edited on mobile')
-  await page.getByRole('button', { name: 'Show toolbar', exact: true }).click()
-  await page.getByRole('button', { name: 'Preview editing tools', exact: true }).click()
-  const menu = (await page.locator('.markdown-edit-menu').boundingBox())!
+  await page.getByRole('button', { name: 'More tools', exact: true }).click()
+  const menu = (await page.locator('.mobile-tool-panel').boundingBox())!
   const header = (await page.locator('.workspace-toolbar').boundingBox())!
   expect(menu.y).toBeGreaterThanOrEqual(header.y + header.height)
   expect(menu.x).toBeGreaterThanOrEqual(0)

@@ -4,8 +4,9 @@ import type { APIRequestContext, Page } from '@playwright/test'
 const library = (page: Page) => page.getByRole('complementary', { name: 'Documents', exact: true })
 const row = (page: Page, name: string) => library(page).locator('.document-list > li').filter({ has: page.locator('.document-list__open strong').getByText(name, { exact: true }) })
 async function openLibrary(page: Page) {
-  await expect(page.locator('.app-shell')).toBeVisible()
-  if (!await library(page).isVisible()) await page.locator('.activity-rail').getByRole('button', { name: 'Documents', exact: true }).click()
+  const toggle = page.locator('.activity-rail').getByRole('button', { name: 'Documents', exact: true })
+  await expect(toggle).toBeVisible()
+  if (!await library(page).isVisible()) await toggle.click()
   await expect(library(page)).toBeVisible()
 }
 async function seed(request: APIRequestContext, id: string, content: string, metadata: Record<string, unknown> = {}) {

@@ -56,6 +56,7 @@ test('a fresh mobile session starts in the writable page with reachable template
   await expect(page.locator('.pane--preview')).toBeVisible()
   await expect(page.locator('.pane--editor')).toBeHidden()
   await page.locator('.markdown-body [contenteditable]').fill('手機課堂筆記')
+  await page.getByRole('button',{name:'More tools',exact:true}).click()
   await page.getByRole('button',{name:'Templates',exact:true}).click()
   await expect(page.getByRole('dialog',{name:'Templates',exact:true})).toBeVisible()
   await page.getByRole('button',{name:'Class notes',exact:true}).click()

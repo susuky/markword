@@ -30,6 +30,7 @@ test('every humanities template has editable structure and fits a phone', async 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   for (const name of ['Comparison', 'Reading notes', 'Study plan', 'Essay outline']) {
+    await page.getByRole('button', { name: 'More tools', exact: true }).click()
     await page.getByRole('button', { name: 'Templates', exact: true }).first().click()
     await page.getByRole('dialog', { name: 'Templates', exact: true }).getByRole('button', { name, exact: true }).click()
     const preview = page.frameLocator('iframe[title="HTML page preview"]')
