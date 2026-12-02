@@ -1,4 +1,5 @@
 import { getHtmlBlockId } from './htmlBlocks'
+import { shortcutFromEvent } from './shortcuts'
 
 export type HtmlRuntimeFocus = { id?: string; key?: string; source?: string; control: number; from: number | null; to: number | null; direction?: 'forward' | 'backward' | 'none'; scrollTop: number; scrollLeft: number; scrollX: number; scrollY: number }
 export type HtmlRenderSnapshot = { html: string; dynamicIds: string[]; interacted?: boolean; editedTextIds?: string[]; editedStructureIds?: string[]; focus?: HtmlRuntimeFocus }
@@ -51,6 +52,16 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
     const scriptAttribute = ${scriptString(SCRIPT_ATTRIBUTE)};
     const scriptTypeAttribute = ${scriptString(SCRIPT_TYPE_ATTRIBUTE)};
     const send = parent.postMessage.bind(parent);
+    const shortcutFromEvent = ${shortcutFromEvent.toString()};
+    let shortcuts = [];
+    document.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return;
+      const shortcut = shortcutFromEvent(event);
+      if (shortcut === '?' && event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+      if (event.key !== 'Escape' && !shortcuts.includes(shortcut)) return;
+      if (event.key !== 'Escape') { event.preventDefault(); event.stopPropagation(); }
+      send({ channel, kind: 'shortcut', key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey }, '*');
+    }, true);
     const originals = new Map([document.body, ...document.body.querySelectorAll('[' + sourceAttribute + ']')].map(element => [element.getAttribute(sourceAttribute), element]));
     window.addEventListener('message', event => {
       if (event.source === parent && event.data?.channel === channel && event.data.kind === 'ping') send({ channel, kind: 'pong', sequence: event.data.sequence }, '*');
@@ -146,6 +157,22 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
       // debounce used by background chart/DOM mutations.
       queueMicrotask(() => { if (loaded) capture(); });
     };
+    // Property assignments do not emit input events or DOM mutations. Observe
+    // native control setters so delayed page actions reach the same save queue.
+    for (const [prototype, properties] of [
+      [HTMLInputElement.prototype, ['value', 'checked']],
+      [HTMLTextAreaElement.prototype, ['value']],
+      [HTMLSelectElement.prototype, ['value', 'selectedIndex']],
+      [HTMLOptionElement.prototype, ['selected']],
+    ]) {
+      for (const property of properties) {
+        const descriptor = Object.getOwnPropertyDescriptor(prototype, property);
+        Object.defineProperty(prototype, property, { ...descriptor, set(value) {
+          descriptor.set.call(this, value);
+          if (loaded && interacted && this.isConnected) schedule();
+        } });
+      }
+    }
     document.addEventListener('input', event => {
       const target = event.target;
       if (target instanceof HTMLElement && target.isContentEditable && target.hasAttribute('contenteditable')) {
@@ -159,6 +186,7 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
     document.addEventListener('reset', () => { interacted = true; setTimeout(capture, 0); }, true);
     window.addEventListener('message', event => {
       if (event.source !== parent || event.data?.channel !== channel) return;
+      if (event.data.kind === 'shortcuts' && Array.isArray(event.data.shortcuts)) shortcuts = event.data.shortcuts;
       if (event.data.kind === 'capture') capture(event.data.requestId);
       if (event.data.kind === 'focus' && event.data.focus) {
         const saved = event.data.focus;
@@ -213,8 +241,10 @@ export function createHtmlRuntimeDocument(source: string, options: { settleAnima
     frame.referrerPolicy = 'no-referrer';
     let sequence = 0;
     let checkTimer;
+    let shortcuts = [];
     window.addEventListener('message', event => {
-      if (event.source === parent && event.data?.channel === channel && ['capture', 'focus'].includes(event.data.kind)) {
+      if (event.source === parent && event.data?.channel === channel && ['capture', 'focus', 'shortcuts'].includes(event.data.kind)) {
+        if (event.data.kind === 'shortcuts') shortcuts = event.data.shortcuts;
         frame.contentWindow.postMessage(event.data, '*');
         return;
       }
@@ -227,6 +257,7 @@ export function createHtmlRuntimeDocument(source: string, options: { settleAnima
       sequence += 1;
       checkTimer = setTimeout(() => { frame.srcdoc = source; }, 150);
       frame.contentWindow.postMessage({ channel, kind: 'ping', sequence }, '*');
+      frame.contentWindow.postMessage({ channel, kind: 'shortcuts', shortcuts }, '*');
     });
     frame.srcdoc = source;
     document.body.append(frame);
@@ -238,12 +269,21 @@ export function subscribeHtmlRuntime(
   frame: HTMLIFrameElement,
   onSnapshot: (snapshot: HtmlRenderSnapshot) => void,
   onError: (message: string, fatal?: boolean) => void,
+  onShortcut?: (event: KeyboardEvent) => void,
 ) {
   let received = false
   const timeout = window.setTimeout(() => { if (!received) onError('The HTML page did not finish rendering.', true) }, 15_000)
   const receive = (event: MessageEvent) => {
     if (event.source !== frame.contentWindow || !event.data || event.data.channel !== CHANNEL) return
     const message = event.data
+    if (message.kind === 'shortcut' && typeof message.key === 'string' && typeof message.code === 'string') {
+      onShortcut?.(new KeyboardEvent('keydown', {
+        key: message.key, code: message.code, cancelable: true,
+        ctrlKey: message.ctrlKey === true, metaKey: message.metaKey === true,
+        altKey: message.altKey === true, shiftKey: message.shiftKey === true,
+      }))
+      return
+    }
     if (message.kind === 'error' && typeof message.message === 'string') onError(message.message)
     if (message.kind !== 'snapshot' || typeof message.html !== 'string' || !Array.isArray(message.dynamicIds) || !message.dynamicIds.every((id: unknown) => typeof id === 'string')) return
     received = true
@@ -255,6 +295,10 @@ export function subscribeHtmlRuntime(
     window.clearTimeout(timeout)
     window.removeEventListener('message', receive)
   }
+}
+
+export function setHtmlRuntimeShortcuts(frame: HTMLIFrameElement, shortcuts: readonly string[]) {
+  frame.contentWindow?.postMessage({ channel: CHANNEL, kind: 'shortcuts', shortcuts }, '*')
 }
 
 export function restoreHtmlRuntimeFocus(frame: HTMLIFrameElement, focus: HtmlRuntimeFocus) {

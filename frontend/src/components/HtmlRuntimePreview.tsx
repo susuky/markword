@@ -1,20 +1,25 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { inlineHtmlAssets, referencedHtmlAssetPaths } from '../htmlAssets'
 import { listAssets } from '../storage'
-import { captureHtmlRuntime, createHtmlRuntimeDocument, subscribeHtmlRuntime, restoreHtmlRuntimeFocus, type HtmlRuntimeFocus, type HtmlRenderSnapshot } from '../htmlRuntime'
+import { captureHtmlRuntime, createHtmlRuntimeDocument, subscribeHtmlRuntime, restoreHtmlRuntimeFocus, setHtmlRuntimeShortcuts, type HtmlRuntimeFocus, type HtmlRenderSnapshot } from '../htmlRuntime'
 
 export type HtmlRuntimePreviewHandle = { capture: () => Promise<HtmlRenderSnapshot> }
 
-export function HtmlRuntimePreview({ value, title, onSnapshot, onError, ref }: {
+export function HtmlRuntimePreview({ value, title, shortcuts, onShortcut, onSnapshot, onError, ref }: {
   ref?: Ref<HtmlRuntimePreviewHandle>
   value: string
   title: string
+  shortcuts: readonly string[]
+  onShortcut: (event: KeyboardEvent) => void
   onSnapshot: (snapshot: HtmlRenderSnapshot) => string
   onError: (message: string) => void
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
-  const callbacks = useRef({ onSnapshot, onError })
-  callbacks.current = { onSnapshot, onError }
+  const callbacks = useRef({ onSnapshot, onError, onShortcut })
+  callbacks.current = { onSnapshot, onError, onShortcut }
+  const shortcutBindings = useRef(shortcuts)
+  shortcutBindings.current = shortcuts
+  useEffect(() => { if (frameRef.current) setHtmlRuntimeShortcuts(frameRef.current, shortcuts) }, [shortcuts])
   const [srcDoc, setSrcDoc] = useState('')
   const appliedSource = useRef(value)
   const latestValue = useRef(value)
@@ -67,12 +72,12 @@ export function HtmlRuntimePreview({ value, title, onSnapshot, onError, ref }: {
         pendingFocus.current = undefined
         appliedSource.current = callbacks.current.onSnapshot(snapshot)
       }
-    }, message => callbacks.current.onError(message))
+    }, message => callbacks.current.onError(message), event => callbacks.current.onShortcut(event))
     return () => {
       window.clearTimeout(retry)
       window.removeEventListener('message', ready)
       unsubscribe()
     }
   }, [srcDoc])
-  return <iframe ref={frameRef} title={title} className="html-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc} />
+  return <iframe ref={frameRef} title={title} className="html-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc} onLoad={() => { if (frameRef.current) setHtmlRuntimeShortcuts(frameRef.current, shortcutBindings.current) }} />
 }

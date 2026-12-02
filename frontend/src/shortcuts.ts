@@ -12,10 +12,6 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
 
 export type ShortcutMap = Record<string, string>
 
-const punctuationKeys: Record<string, string> = {
-  Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'",
-  BracketLeft: '[', BracketRight: ']', Backslash: '\\', Equal: '=', Minus: '-',
-}
 const reservedCombinations = new Set([
   'A', 'C', 'X', 'V', 'Z', 'Y', 'D', 'H', 'J', 'U',
   'T', 'N', 'W', 'L', 'R', 'P', 'Q',
@@ -24,6 +20,11 @@ const reservedCombinations = new Set([
 ])
 
 export function shortcutFromEvent(event: KeyboardEvent): string {
+  // The HTML runtime serializes this helper into its isolated preview.
+  const punctuationKeys: Record<string, string> = {
+    Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'",
+    BracketLeft: '[', BracketRight: ']', Backslash: '\\', Equal: '=', Minus: '-',
+  }
   if (event.isComposing || event.keyCode === 229 || event.getModifierState('AltGraph')) return ''
   if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) return '?'
   if (event.ctrlKey === event.metaKey) return ''

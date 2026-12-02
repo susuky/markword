@@ -1,7 +1,7 @@
 import { inlineHtmlAssets, referencedHtmlAssetPaths } from '../htmlAssets'
 import { listAssets } from '../storage'
 import { ArrowDown, ArrowUp, Database, Eye, Pencil, FilePlus2, ChevronUp, Copy, GripVertical, ImagePlus, Layers, Link2, ListTree, Plus, Settings2, Trash2, X } from 'lucide-react'
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import { blobToDataUrl, MAX_EXPORT_IMAGE_BYTES } from '../assets'
 import { createHtmlEditingDocument, createStaticHtml, getHtmlBlockId, getHtmlBlockLabel, isEditableLink, serializeHtml } from '../htmlEditing'
 import { moveHtmlBlock, applyHtmlBlockAction, getHtmlBlockCapabilities, getHtmlBlockImage, getHtmlBlockSettings, replaceHtmlBlockImage, setHtmlBlockLayout, setHtmlBlockStyle, type HtmlBlock, type HtmlBlockAlign, type HtmlBlockWidth, type HtmlLayout } from '../htmlBlocks'
@@ -23,7 +23,7 @@ import { createHtmlVisual, defaultHtmlVisual, readHtmlVisual, type HtmlVisualSpe
 import { documentIdFromUrl } from '../documentSearch'
 import { VisualSearch } from './VisualSearch'
 import { replaceVisualMatches, type VisualMatch } from '../visualSearch'
-import { DEFAULT_SHORTCUTS, shortcutFromEvent } from '../shortcuts'
+import { DEFAULT_SHORTCUTS, shortcutFromEvent, type ShortcutMap } from '../shortcuts'
 import { prepareHtmlDocumentExport } from '../htmlDocumentExport'
 
 const BLOCK_ATTRIBUTE = 'data-markword-edit-block'
@@ -111,7 +111,7 @@ function restoreFrameFocus(document: Document, bookmark: FrameFocus) {
 
 export type HtmlPreviewHandle = { flush: () => Promise<string>; search: (query?: string) => void; captureExport: () => Promise<string> }
 
-export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRedo, onTemplates, onFollowLink, onEscape, onShortcut, searchShortcut = DEFAULT_SHORTCUTS.search, ref }: { ref?: Ref<HtmlPreviewHandle>; searchShortcut?: string; value: string; onChange: (value: string, target?: Element, previous?: string) => void; onSave: () => void; onOpenFile: (file: File) => void; onUndo: () => void; onRedo: () => void; onTemplates?: () => void; onFollowLink?: (href: string) => void; onEscape?: () => void; onShortcut?: (event: KeyboardEvent) => void }) {
+export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRedo, onTemplates, onFollowLink, onEscape, onShortcut, shortcuts = DEFAULT_SHORTCUTS, searchShortcut = DEFAULT_SHORTCUTS.search, ref }: { ref?: Ref<HtmlPreviewHandle>; shortcuts?: ShortcutMap; searchShortcut?: string; value: string; onChange: (value: string, target?: Element, previous?: string) => void; onSave: () => void; onOpenFile: (file: File) => void; onUndo: () => void; onRedo: () => void; onTemplates?: () => void; onFollowLink?: (href: string) => void; onEscape?: () => void; onShortcut?: (event: KeyboardEvent) => void }) {
   const { locale, t } = useI18n()
   const frameRef = useRef<HTMLIFrameElement>(null)
   const richTextRef = useRef<ReturnType<typeof installHtmlRichText> | null>(null)
@@ -169,6 +169,7 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
   const snapshotRef = useRef<{ source: string; snapshot: HtmlRenderSnapshot } | null>(null)
   const scripted = hasHtmlScripts(value)
   const runtimeRef = useRef<HtmlRuntimePreviewHandle>(null)
+  const runtimeShortcuts = useMemo(() => [...new Set([...Object.values(DEFAULT_SHORTCUTS), ...Object.values(shortcuts)].filter(Boolean))], [shortcuts])
   const acceptRuntimeSnapshot = (snapshot: HtmlRenderSnapshot, explicit = false) => {
     const previous = valueRef.current
     const next = snapshot.interacted || explicit ? persistHtmlRuntimeState(previous, snapshot) : previous
@@ -203,6 +204,14 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
     })().catch(cause => setError(cause instanceof Error ? cause.message : 'Could not save. Try again.'))
   }
   searchActionRef.current = { open: openSearch, shortcut: searchShortcut }
+  const runtimeShortcut = (event: KeyboardEvent) => {
+    if (searchActionRef.current.shortcut && shortcutFromEvent(event) === searchActionRef.current.shortcut) {
+      event.preventDefault()
+      searchActionRef.current.open()
+      return
+    }
+    actionsRef.current.onShortcut?.(event)
+  }
   useImperativeHandle(ref, () => ({ flush: flushRuntime, search: openSearch, captureExport }))
 
 
@@ -899,7 +908,7 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
         <button type="button" className="toolbar-button" onClick={() => insert('section')}><Plus size={17} aria-hidden="true" />{t('Section')}</button>
         {onTemplates && <button type="button" className="toolbar-button" onClick={onTemplates}>{t('Templates')}</button>}
       </div>}
-      {interactive && <HtmlRuntimePreview ref={runtimeRef} value={value} title={t('Interactive HTML preview')} onSnapshot={acceptRuntimeSnapshot} onError={() => setError('Could not run a page interaction.')} />}
+      {interactive && <HtmlRuntimePreview ref={runtimeRef} value={value} title={t('Interactive HTML preview')} shortcuts={runtimeShortcuts} onShortcut={runtimeShortcut} onSnapshot={acceptRuntimeSnapshot} onError={() => setError('Could not run a page interaction.')} />}
       {dataOpen && <HtmlDataPanel value={value} onChange={(source) => { emittedRef.current = null; changeRef.current(source) }} onClose={() => setDataOpen(false)} />}
       {!dataOpen && !interactive && settingsOpen && selected && capabilities && settings && <aside key={selection!.id} id="html-block-settings" className="html-block-settings" data-table={Boolean(simpleTable)} aria-label={t('Block settings')}>
         <header><Layers size={16} aria-hidden="true" /><strong title={getHtmlBlockLabel(selected)}>{selected.tagName === 'TABLE' ? t('Table') : getHtmlBlockLabel(selected)}</strong><button type="button" aria-label={t('Close block settings')} onClick={() => setSettingsOpen(false)}><X size={17} aria-hidden="true" /></button></header>
