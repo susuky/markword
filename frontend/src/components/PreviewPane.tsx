@@ -18,9 +18,10 @@ import { THEME_META } from '../themeConfig'
 import { mermaidFontScale, normalizeMermaidLabelWidths, renderMathBlocks, renderMermaidSvg, showMermaidError } from '../dynamicMarkdown'
 import { ImageLightbox, type LightboxMedia } from './ImageLightbox'
 import { editableCodeText, prepareMarkdownEditing, protectedMarkdownBlocks } from '../markdownEditing'
+import { insertMarkdownAtRange, readMarkdownInsertionRange } from '../markdownInsertion'
 import { isEditableLink } from '../htmlEditing'
 import { Plus, Trash2, Type, Heading1, Heading2, Heading3, Heading4, List, ListOrdered, ListTodo, Quote, Code2, Table2, Minus, X, Bold, Italic, Code, Link, ChevronRight } from 'lucide-react'
-import { BLOCK_TYPES, insertBlock, deleteBlock, splitBlock, mergeBlock, ensureWritingLine, focusWritingLine, rootBlock, setTaskChecked, lineOffsets, type BlockChange, type BlockType } from '../markdownBlocks'
+import { BLOCK_TYPES, insertBlock, deleteBlock, splitBlock, mergeBlock, markdownInputShortcut, ensureWritingLine, focusWritingLine, rootBlock, setTaskChecked, lineOffsets, type BlockChange, type BlockType } from '../markdownBlocks'
 import { SourceBlockEditor } from './SourceBlockEditor'
 import { formatInlineSelection, readInlineSelection, restoreInlineSelection, type InlineFormat, type InlineSelection } from '../inlineFormatting'
 import { BlockControls } from './BlockControls'
@@ -32,6 +33,8 @@ import { VisualSearch } from './VisualSearch'
 import { replaceVisualMatches, type VisualMatch } from '../visualSearch'
 
 export interface PreviewHandle {
+  captureInsertion: () => void
+  insertMarkdown: (content: string) => boolean
   search: () => void
   scrollToLine: (line: number, atEnd?: boolean) => void
   addBlock: (position?: number) => void
@@ -232,6 +235,21 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
   const [structureVersion, setStructureVersion] = useState(0)
   const pendingFocusRef = useRef<PreviewFocus | null>(null)
   const activeBlockRef = useRef<HTMLElement | null>(null)
+  const insertionRangeRef = useRef<Range | null>(null)
+  const captureInsertion = useCallback(() => {
+    const root = contentRef.current
+    if (!root) return
+    const range = readMarkdownInsertionRange(root)
+    if (range) insertionRangeRef.current = range
+  }, [])
+  useEffect(() => {
+    if (!editing) return
+    const capture = () => {
+      if (contentRef.current?.contains(document.activeElement)) captureInsertion()
+    }
+    document.addEventListener('selectionchange', capture)
+    return () => document.removeEventListener('selectionchange', capture)
+  }, [captureInsertion, editing])
   const [blockMenu, setBlockMenu] = useState<{ target: HTMLElement | null; replace: boolean; position?: { offset: number; source: string } } | null>(null)
   const blockMenuRef = useRef<HTMLDivElement>(null)
   const blockMenuReturnRef = useRef<HTMLElement | null>(null)
@@ -240,6 +258,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
   const inlineRef = useRef<HTMLDivElement>(null)
   const composingRef = useRef(false)
   const compositionFrameRef = useRef<number | null>(null)
+  const pastedTextRef = useRef<string | null>(null)
   const [inlineSelection, setInlineSelection] = useState<{ selection: InlineSelection; source: string; top: number; left: number } | null>(null)
   const [inlineLink, setInlineLink] = useState<typeof inlineSelection>(null)
   const [inlineUrl, setInlineUrl] = useState('')
@@ -328,14 +347,14 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
     return () => document.removeEventListener('pointerdown', close)
   }, [blockMenu])
 
-  const applyBlockChange = (change: PreviewFocus | null, target: Element) => {
-    if (!change || !changeRef.current?.(change.source, markdown, target)) return false
+  const applyBlockChange = useCallback((change: PreviewFocus | null, target: Element | null, previous = markdown) => {
+    if (!change || !changeRef.current?.(change.source, previous, target)) return false
     emittedRef.current = null
     pendingFocusRef.current = { ...change, scrollTop: scrollRef.current?.scrollTop }
     setStructureVersion((version) => version + 1)
     setBlockMenu(null)
     return true
-  }
+  }, [markdown])
 
   const addBlock = (type: BlockType, target: HTMLElement | null, replace = false, position?: { offset: number; source: string }) => {
     if (position && position.source !== markdown) { setBlockMenu(null); return }
@@ -387,7 +406,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
     const block = selection && root && rootBlock(root, selection.leaf)
     if (!selection || !block) return
     const leaves = [block, ...block.querySelectorAll<HTMLElement>('p, li, h1, h2, h3, h4, h5, h6, summary')].filter((element) => element.matches('p, li, h1, h2, h3, h4, h5, h6, summary'))
-    const bookmark = { line: Number(block.dataset.sourceStart), leaf: leaves.indexOf(selection.leaf), from: selection.from, to: selection.to }
+    const bookmark = { line: Number(block.dataset.sourceStart), leaf: leaves.indexOf(selection.leaf), from: selection.from, to: selection.to, source: markdown, text: selection.leaf.textContent ?? '' }
     inlineFocusRef.current = bookmark
     requestAnimationFrame(() => { if (inlineFocusRef.current === bookmark) inlineFocusRef.current = null })
   }
@@ -414,6 +433,18 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
   }, [rendering, markdownFontSize, mermaidFontSize, theme])
 
   useImperativeHandle(ref, () => ({
+    captureInsertion,
+    insertMarkdown(content) {
+      const root = contentRef.current
+      if (!root || !editing) return false
+      const previous = displayedSourceRef.current
+      const saved = insertionRangeRef.current
+      const start = saved?.startContainer
+      const selectedBlock = start && rootBlock(root, start instanceof Element ? start : start.parentElement)
+      const range = selectedBlock === activeBlockRef.current ? saved : null
+      inlineFocusRef.current = null
+      return applyBlockChange(insertMarkdownAtRange(root, previous, content, range, activeBlockRef.current), null, previous)
+    },
     search: openSearch,
     addBlock(position) { openBlockMenu(position === undefined && activeBlockRef.current?.isConnected ? activeBlockRef.current : null, false, position === undefined ? undefined : { offset: position, source: markdown }) },
     scrollToLine(line, atEnd = false) {
@@ -424,7 +455,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
       scroll.scrollTop = atEnd ? maxScroll : lineToPreviewOffset(line, readAnchors(), maxScroll)
       window.setTimeout(() => { suppressScrollRef.current = false }, 100)
     },
-  }), [readAnchors, openBlockMenu, markdown, openSearch])
+  }), [readAnchors, openBlockMenu, markdown, openSearch, captureInsertion, editing, applyBlockChange])
 
   useEffect(() => {
     setLightboxMedia(null)
@@ -753,7 +784,14 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
         const changes = inlineFocus.text === undefined ? null : textChanges(inlineFocus.text, leaf.textContent ?? '')
         const from = changes?.mapPos(inlineFocus.from, 1) ?? inlineFocus.from
         const to = changes?.mapPos(inlineFocus.to, 1) ?? inlineFocus.to
-        if (code) {
+        const closed = leaf.closest<HTMLElement>('details:not([open])')
+        const summary = closed?.querySelector<HTMLElement>(':scope > summary')
+        if (summary && !summary.contains(leaf)) {
+          // Undo can close the toggle containing the bookmarked text. Keep
+          // keyboard history available by returning focus to its visible title.
+          const end = summary.textContent?.length ?? 0
+          restoreInlineSelection(summary, end, end)
+        } else if (code) {
           beginCodeEdit(code)
           code.parentElement?.querySelector<HTMLTextAreaElement>('[data-markdown-code-input]')?.setSelectionRange(from, to)
         } else restoreInlineSelection(leaf, from, to)
@@ -941,11 +979,6 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
     }
     if (editing && target.isContentEditable) {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return
-      const paragraph = target.closest<HTMLElement>('p')
-      if (event.key === ' ' && !event.ctrlKey && !event.metaKey && !event.altKey && paragraph?.textContent === '>' && !paragraph.closest('li, summary, blockquote') && contentRef.current) {
-        const caret = readInlineSelection(contentRef.current, true)
-        if (caret?.range.collapsed && caret.from === 1) { event.preventDefault(); addBlock('toggle', paragraph, true); return }
-      }
       if (event.key === 'Tab' && target.closest('li') && contentRef.current) {
         const blocks = documentBlocks(contentRef.current, markdown)
         const block = blocks.find((item) => item.anchor === target.closest('li'))
@@ -1087,10 +1120,12 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
               compositionFrameRef.current = window.requestAnimationFrame(() => {
                 compositionFrameRef.current = null
                 composingRef.current = false
+                document.dispatchEvent(new Event('selectionchange'))
                 if (displayedSourceRef.current !== markdownRef.current) setStructureVersion((version) => version + 1)
               })
             }}
             onBlur={(event) => {
+              captureInsertion()
               const input = event.target as HTMLElement
               if (!input.matches('[data-markdown-code-input]')) return
               const code = input.parentElement?.querySelector<HTMLElement>('[data-markdown-edit-code]')
@@ -1100,6 +1135,7 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
               }
               input.remove()
             }}
+            onPaste={editing ? (event) => { pastedTextRef.current = event.clipboardData.getData('text/plain') } : undefined}
             onInput={editing ? (event) => {
               const target = event.target as HTMLElement
               if (target instanceof HTMLInputElement && target.matches('.task-list-checkbox')) {
@@ -1107,7 +1143,15 @@ const PreviewPaneComponent = forwardRef<PreviewHandle, PreviewPaneProps>(functio
                 return
               }
               if (target instanceof HTMLTextAreaElement) resizeCodeEditor(target)
+              const input = event.nativeEvent as InputEvent
+              const insertedText = input.data ?? pastedTextRef.current
+              pastedTextRef.current = null
               publishVisualEdit(target)
+              const root = contentRef.current
+              if (root && target.isContentEditable && !input.isComposing && !composingRef.current && insertedText) {
+                const previous = displayedSourceRef.current
+                applyBlockChange(markdownInputShortcut(root, previous, target, insertedText), null, previous)
+              }
             } : undefined}
             onAuxClick={editing ? (event) => { if ((event.target as Element).closest('a')) event.preventDefault() } : undefined}
           />

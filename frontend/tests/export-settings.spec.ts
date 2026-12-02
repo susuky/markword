@@ -98,6 +98,7 @@ test('mobile settings in Traditional Chinese fit, keep workspace inert and retur
     return Math.min(frame.bottom, footer.top) - Math.max(frame.top, content.top)
   })
   expect(visiblePreview).toBeGreaterThanOrEqual(250)
+  await expect(dialog.getByRole('button', { name: '完成', exact: true })).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: testInfo.outputPath('mobile-export-preview.png') })
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   const box = (await dialog.boundingBox())!

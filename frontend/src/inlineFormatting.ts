@@ -98,7 +98,9 @@ export function restoreInlineSelection(leaf: HTMLElement, from: number, to: numb
   while (walker.nextNode()) {
     const text = walker.currentNode as Text
     const next = position + text.length
-    if (!start && from <= next) { range.setStart(text, Math.max(0, from - position)); start = true }
+    // At an inline boundary, focus the text on the right so a restored
+    // selection starts in its own editing host instead of the previous run.
+    if (!start && (from < next || (from === length && next === length))) { range.setStart(text, Math.max(0, from - position)); start = true }
     if (start && to <= next) { range.setEnd(text, Math.max(0, to - position)); end = true; break }
     position = next
   }

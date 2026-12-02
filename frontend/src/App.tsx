@@ -20,6 +20,7 @@ import { AssetPanel } from './components/AssetPanel'
 import { CommandPalette, type CommandAction } from './components/CommandPalette'
 import { EditorPane, type EditorHandle } from './components/EditorPane'
 import { DocumentPanel } from './components/DocumentPanel'
+import { RenameDocumentDialog } from './components/RenameDocumentDialog'
 import { refreshHtmlRuntimeState } from './htmlRuntimeState'
 import { HtmlPreview, type HtmlPreviewHandle } from './components/HtmlPreview'
 import { ImportSummaryPanel } from './components/ImportSummaryPanel'
@@ -149,6 +150,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null)
   const [importSummaryOpen, setImportSummaryOpen] = useState(false)
   const [name, setDocumentName] = useState<string | null>(null)
+  const [renamingDocument, setRenamingDocument] = useState(false)
   const [documentBusy, setDocumentBusy] = useState(false)
   const noticeTimerRef = useRef<number | null>(null)
   const [activeLine, setActiveLine] = useState(1)
@@ -253,7 +255,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   }, [canHideSource, mode, runInSource, showVisualSource])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const assetInputRef = useRef<HTMLInputElement>(null)
-  const countedText = useMemo(() => mode === 'html' ? documentPlainText(markdown, mode) : markdown, [markdown, mode])
+  const countedText = useMemo(() => documentPlainText(markdown, mode), [markdown, mode])
   const { stats, available } = useDebouncedStats(countedText)
   const saveWarning = persistenceStatus === 'error' || persistenceStatus === 'conflict'
   const saveLabel = t(persistenceStatus === 'conflict'
@@ -481,9 +483,14 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const insertAssets = useCallback((importedAssets: readonly StoredAsset[]) => {
     if (!importedAssets.length) return
     const source = importedAssets.map(assetMarkdown).join('\n\n')
-    editorRef.current?.insert(`\n${source}\n`)
-    setMobileView('editor')
-  }, [])
+    if (visualEditing && (!showVisualSource || writingPaneRef.current === 'preview')) {
+      previewRef.current?.insertMarkdown(source)
+      setMobileView('preview')
+    } else {
+      editorRef.current?.insertBlock(source)
+      setMobileView('editor')
+    }
+  }, [showVisualSource, visualEditing])
 
   const handleAssetFiles = useCallback(async (files: readonly File[], insert = mode !== 'html') => {
     if (!files.length || assetBusy || wordImportBusyRef.current) return
@@ -992,8 +999,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     await select(copy.id)
   }, { copyCurrent: id === documentId })
 
-  const renameDocument = (id: string, nextName: string, version: number) => runDocumentAction(async (draft) => {
-    if (id !== documentId) { await renameWorkspaceDocument(id, nextName, version); return }
+  const renameCurrentDocument = (nextName: string) => runDocumentAction(async (draft) => {
     const trimmed = nextName.trim().slice(0, 120)
     if (!trimmed) throw new DocumentActionError(t('Enter a document name'))
     currentDocumentRef.current.name = trimmed
@@ -1001,6 +1007,10 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     persistence.update(draft.content, { ...draft.metadata, name: trimmed })
     await persistence.flush()
   })
+
+  const renameDocument = (id: string, nextName: string, version: number) => id === documentId
+    ? renameCurrentDocument(nextName)
+    : runDocumentAction(async () => { await renameWorkspaceDocument(id, nextName, version) })
 
   const organizeDocument = (id: string, metadata: DraftMetadata, version: number) => runDocumentAction(async (draft) => {
     if (id !== documentId) { await updateWorkspaceDocumentMetadata(id, metadata, version); return }
@@ -1098,8 +1108,8 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     { id: 'templates', label: t('Templates'), keywords: 'class notes reading study 模板 課堂 筆記', run: () => setTemplatesOpen(true) },
     { id: 'new-document', label: t('New document'), keywords: 'create blank 新建 文件', run: () => { void createDocument().catch((error: Error) => showNotice(error.message)) } },
     { id: 'open', label: t('Open document or project'), description: t('Open Markdown, text, Mermaid, Word, HTML, or a Markword ZIP'), keywords: 'file upload import word docx html project 匯入 轉換 檔案 專案', run: () => void loadFile() },
-    { id: 'assets', label: t('Manage local assets'), description: t('Images, video, audio, and attachments'), keywords: 'asset media image video attachment 圖片 影片 附件', run: () => setAssetsOpen(true) },
-    ...(mode !== 'html' ? [{ id: 'insert-asset', label: t('Insert: Local asset'), description: t('Import files from this device'), keywords: '/ asset media image video attachment 圖片 影片 附件', run: () => assetInputRef.current?.click() }] : []),
+    { id: 'assets', label: t('Manage local assets'), description: t('Images, video, audio, and attachments'), keywords: 'asset media image video attachment 圖片 影片 附件', run: () => { previewRef.current?.captureInsertion(); setAssetsOpen(true) } },
+    ...(mode !== 'html' ? [{ id: 'insert-asset', label: t('Insert: Local asset'), description: t('Import files from this device'), keywords: '/ asset media image video attachment 圖片 影片 附件', run: () => { previewRef.current?.captureInsertion(); assetInputRef.current?.click() } }] : []),
     { id: 'save-md', label: !IS_STATIC_DEPLOYMENT ? t('Save') : canSaveLocalFile ? t('Save file') : t('Download {format}', { format: t(DOCUMENT_MODES[mode].label) }), keywords: 'file save 儲存', run: () => void saveDocument() },
     ...(canSaveLocalFile ? [{ id: 'save-as', label: t('Save as…'), description: t('Choose a file name and location'), keywords: 'save copy 另存新檔', run: () => void saveFile(true) }] : []),
     { id: 'download-source', label: t('Download source'), description: t('Keep the editable source'), keywords: 'download export 匯出 下載', run: downloadSource },
@@ -1183,7 +1193,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           if (window.matchMedia('(max-width: 900px)').matches) setMobileOutlineOpen((open) => !open)
           else setOutlineCollapsed(documentsOpen ? false : !outlineCollapsed)
         }}
-        onAssets={() => setAssetsOpen(true)} onRevisions={() => setRevisionsOpen(true)}
+        onAssets={() => { previewRef.current?.captureInsertion(); setAssetsOpen(true) }} onRevisions={() => setRevisionsOpen(true)}
         onLanguage={() => setLocale(locale === 'en' ? 'zh-TW' : 'en')} onHelp={() => setHelpOpen(true)} />
       <div className="workspace-sidebar">
         {mode === 'markdown' && mobileOutlineOpen ? <button className="outline-scrim" type="button" aria-label={t('Collapse document outline')} onClick={() => setMobileOutlineOpen(false)} /> : null}
@@ -1200,7 +1210,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
         }} /> : null}
       </div>
       <header className="app-header">
-        <div className="document-heading"><FileText size={18} aria-hidden="true" /><span title={title}>{title}</span><span className="document-extension">.{DOCUMENT_MODES[mode].extension}</span></div>
+        <button className="document-heading" type="button" aria-label={t('Rename {name}', { name: title })} aria-haspopup="dialog" disabled={documentBusy || Boolean(fileBusy) || assetBusy || Boolean(clientExporting)} onClick={() => setRenamingDocument(true)}><FileText size={18} aria-hidden="true" /><span title={title}>{title}</span><span className="document-extension">.{DOCUMENT_MODES[mode].extension}</span></button>
         <nav className="header-actions" aria-label={t('Document tools')} inert={documentBusy}>
           <button className="toolbar-button utility-command" type="button" onClick={() => setCommandOpen(true)} aria-label={t('Command palette')} title={t('Command palette')}><Search size={17} aria-hidden="true" />{shortcuts.commands && <kbd>{formatShortcut(shortcuts.commands)}</kbd>}</button>
           <button className={`toolbar-button focus-trigger ${focusMode ? 'is-active' : ''}`} type="button" onClick={focusMode ? exitFocus : enterFocus} aria-pressed={focusMode} aria-label={t('Toggle focus mode')} title={t('Toggle focus mode')}><Maximize2 size={17} aria-hidden="true" /></button>
@@ -1328,6 +1338,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       </footer>
       {focusMode ? <button className="focus-exit" type="button" onClick={exitFocus}>{t('Esc to exit focus')}</button> : null}
       <CommandPalette open={commandOpen} actions={commandActions.filter((action) => action.id !== 'commands')} onClose={() => setCommandOpen(false)} />
+      {renamingDocument && <RenameDocumentDialog initialName={title} onRename={renameCurrentDocument} onClose={() => setRenamingDocument(false)} />}
       {templatesOpen && <TemplatePicker onChoose={template => void createFromTemplate(template)} onClose={() => setTemplatesOpen(false)} />}
       {helpOpen && <ShortcutHelp open onClose={() => setHelpOpen(false)} actions={commandActions} shortcuts={shortcuts} onChange={updateShortcuts} onReset={() => updateShortcuts({ ...DEFAULT_SHORTCUTS })} />}
       {exportPreviewOpen ? <ExportPreview markdown={markdown} mode={mode} captureHtml={() => htmlPreviewRef.current!.captureExport()} theme={theme} title={documentTitle(markdown, name)} style={exportStyle} onStyleChange={setExportStyle} settings={exportSettings} onSettingsChange={setExportSettings} mermaidFontSize={previewTypography.mermaidFontSize} onClose={() => setExportPreviewOpen(false)} /> : null}
@@ -1335,7 +1346,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
         open={assetsOpen}
         assets={assets}
         busy={assetBusy || importingWord || Boolean(clientExporting)}
-        onAdd={() => assetInputRef.current?.click()}
+        onAdd={() => { previewRef.current?.captureInsertion(); assetInputRef.current?.click() }}
         onClose={() => setAssetsOpen(false)}
         onDelete={(asset) => void removeLocalAsset(asset)}
         onDownload={downloadLocalAsset}

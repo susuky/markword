@@ -1,3 +1,4 @@
+import { markdownBlockInsertion } from '../markdownInsertion'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { html } from '@codemirror/lang-html'
 import { indentWithTab, insertNewline, insertNewlineKeepIndent, isolateHistory, undo, redo } from '@codemirror/commands'
@@ -93,6 +94,7 @@ export interface EditorHandle {
   cursorPosition: () => number | undefined
   search: () => void
   insert: (text: string, cursorOffset?: number) => void
+  insertBlock: (text: string) => void
   foldAll: () => void
   unfoldAll: () => void
   editTable: (line?: number) => void
@@ -230,6 +232,19 @@ export const EditorPane = forwardRef<EditorHandle, EditorPaneProps>(function Edi
       if (!view) return
       view.focus()
       openSearchPanel(view)
+    },
+    insertBlock(text) {
+      const view = viewRef.current
+      if (!view) return
+      const selection = view.state.selection.main
+      const change = markdownBlockInsertion(view.state.doc.toString(), selection.from, selection.to, text)
+      view.dispatch({
+        changes: { from: change.from, to: change.to, insert: change.insert },
+        selection: EditorSelection.cursor(change.cursor),
+        scrollIntoView: true,
+        annotations: [Transaction.userEvent.of('input.asset'), isolateHistory.of('full')],
+      })
+      view.focus()
     },
     insert(text, cursorOffset = text.length) {
       const view = viewRef.current

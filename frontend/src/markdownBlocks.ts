@@ -89,6 +89,61 @@ export function insertBlock(root: HTMLElement, source: string, target: Element |
   return { ...result, code: type === 'code', table: type === 'table' }
 }
 
+// Input shortcuts only consume a marker that the current insertion just completed.
+// Existing escaped Markdown and literal markers elsewhere in a paragraph stay text.
+export function markdownInputShortcut(root: HTMLElement, source: string, target: HTMLElement, insertedText: string): BlockChange | null {
+  const leaf = target.closest<HTMLElement>('p, li')
+  const selection = window.getSelection()
+  if (!leaf || !selection?.isCollapsed || !selection.rangeCount || target.closest('code, pre, summary, table')
+    || leaf.querySelector('br') || !insertedText) return null
+  const range = selection.getRangeAt(0)
+  if (!leaf.contains(range.startContainer)) return null
+  const before = range.cloneRange()
+  before.selectNodeContents(leaf)
+  before.setEnd(range.startContainer, range.startOffset)
+  const caret = before.toString().length
+  const text = leaf.textContent ?? ''
+  const match = text.match(/^((?:[-+*][ \t\u00a0]+)?\[[ \u00a0xX]?\]|#{1,6}|[-+*]|\d{1,9}[.)]|[>"])[ \t\u00a0]+/)
+  if (!match || caret < match[0].length || caret - insertedText.length >= match[0].length || /[\r\n]/.test(text)) return null
+  const marker = match[1]
+  const task = marker.match(/\[([ \u00a0xX]?)\]$/)
+  const item = leaf.closest<HTMLElement>('li')
+  const block = bounds(root, source, leaf)
+  if (!block || (item ? !task || item.querySelector(':scope > input[type=checkbox], :scope > p > input[type=checkbox]')
+    || (leaf !== item && leaf !== item.firstElementChild) : block.element !== leaf)) return null
+
+  const copy = leaf.cloneNode(true) as HTMLElement
+  copy.querySelectorAll(':scope > ul, :scope > ol').forEach(list => list.remove())
+  const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT)
+  let remaining = match[0].length
+  while (remaining && walker.nextNode()) {
+    const node = walker.currentNode as Text
+    const count = Math.min(remaining, node.length)
+    node.deleteData(0, count)
+    remaining -= count
+  }
+  const content = htmlToMarkdown(copy, true)
+  const offset = caret - match[0].length
+  if (item) {
+    const line = Number(item.dataset.sourceStart)
+    const from = lineOffsets(source)[line - 1]
+    if (from === undefined) return null
+    const end = source.indexOf('\n', from)
+    const to = end < 0 ? source.length : end
+    const prefix = source.slice(from, to).match(/^([ \t>]*(?:[-+*]|\d+[.)])[ \t]+)/)?.[0]
+    if (!prefix) return null
+    return { source: source.slice(0, from) + prefix + '[' + (task?.[1].toLowerCase() === 'x' ? 'x' : ' ') + '] ' + content + source.slice(to), line, offset }
+  }
+  // Keep the existing Notion-style empty > shortcut for a toggle. A whole
+  // pasted "> quote" line follows ordinary Markdown blockquote syntax.
+  if (marker === '>' && !content) return insertBlock(root, source, leaf, 'toggle', true)
+  const prefix = task ? '- [' + (task[1].toLowerCase() === 'x' ? 'x' : ' ') + '] '
+    : marker === '"' || marker === '>' ? '> '
+      : /^[-+*]$/.test(marker) ? '- ' : marker + ' '
+  const suffix = source.slice(block.from, block.to).match(/(?:\r?\n[ \t]*)+$/)?.[0] ?? ''
+  return { ...splice(source, block.from, block.to, prefix + content + suffix, 0), offset }
+}
+
 export function deleteBlock(root: HTMLElement, source: string, target: Element): BlockChange | null {
   const block = bounds(root, source, target)
   if (!block) return null

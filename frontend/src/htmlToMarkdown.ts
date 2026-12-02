@@ -28,7 +28,7 @@ export function htmlToMarkdown(body: HTMLElement | DocumentFragment, literalText
   })
   if (literalText) {
     const escape = converter.escape.bind(converter)
-    converter.escape = (text) => escape(text).replace(/[$~]/g, '\\$&')
+    converter.escape = (text) => escape(text).replace(/[$~]/g, '\\$&').replace(/^(#{1,6})$/gm, '\\$1')
   }
   converter.addRule('mathSource', {
     filter: (node) => node.hasAttribute('data-math-source'),

@@ -193,6 +193,8 @@ const ZH_TW: Record<string, string> = {
   'Restore {name}': '還原「{name}」',
   'Actions for {name}': '「{name}」的操作',
   'Rename': '重新命名',
+  'Rename document': '重新命名文件',
+  'Rename {name}': '重新命名「{name}」',
   'Duplicate': '建立複本',
   'Document name': '文件名稱',
   'Save name': '儲存名稱',
