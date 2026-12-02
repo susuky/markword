@@ -32,6 +32,11 @@ function serialize(document: Document) {
 function readState(element: Element, target: SavedState): SavedState {
   if (target.children !== undefined) return { ...target, children: withoutControlValues(editedRegionHtml(element, true)) }
   if (target.html !== undefined) return { ...target, html: element.innerHTML }
+  return readSavedValue(element, target)
+}
+
+// These helpers are serialized into portable documents. Keep them standalone.
+function readSavedValue(element: Element, target: SavedState): SavedState {
   if (element.tagName === 'SELECT') {
     const occurrences = new Map<string, number>()
     const selected = Array.from((element as HTMLSelectElement).options).flatMap(option => {
@@ -52,7 +57,6 @@ function readState(element: Element, target: SavedState): SavedState {
   return { ...target, text: element.textContent ?? '' }
 }
 
-// Both helpers are serialized into portable documents. Keep them standalone.
 function restoreSavedControl(element: Element, state: SavedState) {
   if (state.tag === 'INPUT' || state.tag === 'TEXTAREA') {
     const input = element as HTMLInputElement
@@ -75,7 +79,7 @@ function restoreSavedControl(element: Element, state: SavedState) {
   }
 }
 
-function restoreSavedState(restoreControl: typeof restoreSavedControl) {
+function restoreSavedState(restoreControl: typeof restoreSavedControl, readValue: typeof readSavedValue) {
   const node = document.querySelector('script[data-markword-saved-state]')
   if (!node) return
   const states: SavedState[] = JSON.parse(node.textContent ?? '[]')
@@ -111,25 +115,29 @@ function restoreSavedState(restoreControl: typeof restoreSavedControl) {
     }
     patch(parent, template.content)
   }
+  const elementForState = (state: SavedState) => {
+    let element: Element | null | undefined = state.key ? document.querySelector('[data-markword-saved-key="' + CSS.escape(state.key) + '"]') : state.id ? document.getElementById(state.id) : null
+    if (!element && state.source === undefined) {
+      const generated = state.id ? document.getElementById(state.id)
+        : state.control === undefined ? null : document.querySelectorAll('input:not([type=file]):not([type=password]), textarea, select')[state.control]
+      if (generated && !generated.hasAttribute('data-markword-saved-key')) {
+        element = generated
+        if (state.key) element.setAttribute('data-markword-saved-key', state.key)
+      }
+    }
+    if (state.key && !element) return null
+    if (!element && state.source !== undefined) {
+      element = document.body
+      for (const index of state.source.split('.').filter(Boolean)) element = element?.children[Number(index)]
+    }
+    if (!element && state.control !== undefined) element = document.querySelectorAll('input:not([type=file]):not([type=password]), textarea, select')[state.control]
+    return element && element.tagName === state.tag && (!state.name || element.getAttribute('name') === state.name) ? element : null
+  }
   const restore = () => {
     const ordered = [...states].sort((a, b) => Number(b.children !== undefined || b.html !== undefined) - Number(a.children !== undefined || a.html !== undefined))
     for (const state of ordered) {
-      let element: Element | null | undefined = state.key ? document.querySelector('[data-markword-saved-key="' + CSS.escape(state.key) + '"]') : state.id ? document.getElementById(state.id) : null
-      if (!element && state.source === undefined) {
-        const generated = state.id ? document.getElementById(state.id)
-          : state.control === undefined ? null : document.querySelectorAll('input:not([type=file]):not([type=password]), textarea, select')[state.control]
-        if (generated && !generated.hasAttribute('data-markword-saved-key')) {
-          element = generated
-          if (state.key) element.setAttribute('data-markword-saved-key', state.key)
-        }
-      }
-      if (state.key && !element) continue
-      if (!element && state.source !== undefined) {
-        element = document.body
-        for (const index of state.source.split('.').filter(Boolean)) element = element?.children[Number(index)]
-      }
-      if (!element && state.control !== undefined) element = document.querySelectorAll('input:not([type=file]):not([type=password]), textarea, select')[state.control]
-      if (!element || element.tagName !== state.tag || (state.name && element.getAttribute('name') !== state.name)) continue
+      const element = elementForState(state)
+      if (!element) continue
       if (state.children !== undefined) {
         restoreChildren(element, state.children)
         continue
@@ -144,8 +152,33 @@ function restoreSavedState(restoreControl: typeof restoreSavedControl) {
     }
   }
   restore()
-  if (document.readyState === 'complete') setTimeout(restore, 0)
-  else window.addEventListener('load', () => setTimeout(restore, 0), { once: true })
+  let pending = true
+  // A visible page can be edited before images finish loading. Remember those
+  // edits before authored load handlers rebuild rows or reset their controls.
+  const remember = () => {
+    if (!pending) return
+    for (const state of states) {
+      const element = elementForState(state)
+      if (!element) continue
+      if (state.children !== undefined || state.html !== undefined) {
+        const copy = element.cloneNode(true) as Element
+        const controls = element.querySelectorAll('input, textarea, select')
+        copy.querySelectorAll('input, textarea, select').forEach((control, index) => {
+          restoreControl(control, readValue(controls[index], { tag: control.tagName }))
+        })
+        if (state.children !== undefined) state.children = copy.innerHTML
+        else state.html = copy.innerHTML
+      } else Object.assign(state, readValue(element, state))
+    }
+  }
+  for (const event of ['input', 'change', 'click']) document.addEventListener(event, remember)
+  const finish = () => {
+    pending = false
+    for (const event of ['input', 'change', 'click']) document.removeEventListener(event, remember)
+    setTimeout(restore, 0)
+  }
+  if (document.readyState === 'complete') setTimeout(finish, 0)
+  else window.addEventListener('load', finish, { once: true, capture: true })
 }
 
 // Editable and scripted regions can gain or lose whole child elements.
@@ -179,7 +212,7 @@ function writeStates(document: Document, states: SavedState[]) {
     restore.setAttribute(RESTORE_ATTRIBUTE, '')
     document.head.append(restore)
   }
-  restore.textContent = '(' + restoreSavedState.toString() + ')(' + restoreSavedControl.toString() + ');'
+  restore.textContent = '(' + restoreSavedState.toString() + ')(' + restoreSavedControl.toString() + ',' + readSavedValue.toString() + ');'
 }
 
 function sourceElement(document: Document, elements: Map<string, Element>, state: SavedState) {

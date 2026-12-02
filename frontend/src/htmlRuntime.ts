@@ -233,7 +233,6 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
       event.preventDefault();
       if (event.message) send({ channel, kind: 'error', message: event.message }, '*');
     });
-    window.addEventListener('load', () => { loaded = true; renderDeadline = performance.now() + ${CAPTURE_TIMEOUT}; schedule(); }, { once: true });
     for (const placeholder of [...document.querySelectorAll('script[' + scriptAttribute + ']')]) {
       if (placeholder.getAttribute(scriptAttribute) === 'external') continue;
       const script = document.createElement('script');
@@ -243,6 +242,8 @@ function runtimeDocument(source: string, settleAnimations: boolean) {
       script.textContent = placeholder.textContent;
       placeholder.replaceWith(script);
     }
+    // Let authored load handlers and saved-state restoration finish first.
+    window.addEventListener('load', () => setTimeout(() => { loaded = true; renderDeadline = performance.now() + ${CAPTURE_TIMEOUT}; schedule(); }, 0), { once: true });
   })();`
   document.body.append(bridge)
   return '<!doctype html>\n' + document.documentElement.outerHTML

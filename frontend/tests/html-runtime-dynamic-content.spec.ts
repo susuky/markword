@@ -328,3 +328,73 @@ for (const width of [1440, 360]) {
     } finally { await context.close() }
   })
 }
+
+
+test('edits and row actions during slow asset loading survive startup and saving', async ({ page, browser, baseURL }) => {
+  const imageUrl = 'https://slow-image.example.test/budget.svg*'
+  const image = { contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"></svg>' }
+  const nested = source.replace('row.append(label, remove);', `
+    const amount = document.createElement('input'); amount.type = 'number'; amount.value = '0'; amount.setAttribute('aria-label', '金額');
+    const paid = document.createElement('input'); paid.type = 'checkbox'; paid.setAttribute('aria-label', '已付');
+    const plan = document.createElement('select'); plan.setAttribute('aria-label', '付款方式'); plan.innerHTML = '<option>現金</option><option>轉帳</option>';
+    label.contentEditable = 'true'; row.append(label, amount, paid, plan, remove);`)
+    .replace("const list = document.querySelector('#items');", `const list = document.querySelector('#items');
+    const image = document.createElement('img'); image.src = 'https://slow-image.example.test/budget.svg?' + Math.random(); document.body.append(image);
+    window.addEventListener('load', () => { list.innerHTML = '<li><span>伙食</span><button class="remove">刪除</button></li>' });`)
+  await page.route(imageUrl, route => route.fulfill(image))
+  await open(page, nested)
+  await expect.poll(() => runtime(page).locator('body').evaluate(() => document.readyState)).toBe('complete')
+  await runtime(page).locator('#item').fill('電費')
+  await runtime(page).locator('#add').click()
+  const original = runtime(page).locator('#items li').last()
+  await original.getByRole('spinbutton', { name: '金額' }).fill('875')
+  await original.getByRole('checkbox', { name: '已付' }).check()
+  await original.getByRole('combobox', { name: '付款方式' }).selectOption({ label: '轉帳' })
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  const context = await browser.newContext({ baseURL, locale: 'en' })
+  let hold = false
+  let release: (() => void) | undefined
+  try {
+    const reopened = await context.newPage()
+    await reopened.route(imageUrl, async route => {
+      if (hold) await new Promise<void>(resolve => { release = resolve })
+      await route.fulfill(image)
+    })
+    await reopened.goto(page.url())
+    await expect(reopened.frameLocator('iframe[title="HTML page preview"]').getByRole('spinbutton', { name: '金額' })).toHaveValue('875')
+    hold = true
+    await reopened.getByRole('button', { name: 'Interactive preview', exact: true }).click()
+    await expect.poll(() => Boolean(release)).toBe(true)
+    const edited = runtime(reopened).locator('#items li').last()
+    await expect(edited.getByRole('spinbutton', { name: '金額' })).toHaveValue('875')
+    await edited.locator('span').fill('電費已核對')
+    await edited.getByRole('combobox', { name: '付款方式' }).selectOption({ label: '現金' })
+    await edited.getByRole('checkbox', { name: '已付' }).uncheck()
+    await edited.getByRole('spinbutton', { name: '金額' }).fill('950')
+    await runtime(reopened).locator('#item').fill('網路')
+    await runtime(reopened).locator('#add').click()
+    await runtime(reopened).locator('#items li').last().getByRole('spinbutton', { name: '金額' }).fill('200')
+    await runtime(reopened).locator('#items li').first().getByRole('button', { name: '刪除' }).click()
+    expect(await runtime(reopened).locator('body').evaluate(() => document.readyState)).toBe('interactive')
+    hold = false
+    release!()
+    await expect.poll(() => runtime(reopened).locator('body').evaluate(() => document.readyState)).toBe('complete')
+    await expect(runtime(reopened).locator('#items li span')).toHaveText(['電費已核對', '網路'])
+    await expect(runtime(reopened).getByRole('spinbutton', { name: '金額' }).nth(0)).toHaveValue('950')
+    await expect(runtime(reopened).getByRole('spinbutton', { name: '金額' }).nth(1)).toHaveValue('200')
+    await expect(runtime(reopened).getByRole('checkbox', { name: '已付' }).first()).not.toBeChecked()
+    await expect(runtime(reopened).getByRole('combobox', { name: '付款方式' }).first()).toHaveValue('現金')
+    await reopened.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(reopened.locator('.save-status')).toHaveText('Saved locally')
+    await reopened.reload()
+    const visual = reopened.frameLocator('iframe[title="HTML page preview"]')
+    await expect(visual.locator('#items li span')).toHaveText(['電費已核對', '網路'])
+    await expect(visual.getByRole('spinbutton', { name: '金額' }).nth(0)).toHaveValue('950')
+    await expect(visual.getByRole('spinbutton', { name: '金額' }).nth(1)).toHaveValue('200')
+    await reopened.getByRole('button', { name: 'Interactive preview', exact: true }).click()
+    await expect(runtime(reopened).locator('#items li span')).toHaveText(['電費已核對', '網路'])
+    await expect(runtime(reopened).getByRole('spinbutton', { name: '金額' }).nth(0)).toHaveValue('950')
+    await expect(runtime(reopened).getByRole('spinbutton', { name: '金額' }).nth(1)).toHaveValue('200')
+  } finally { hold = false; release?.(); await context.close() }
+})
