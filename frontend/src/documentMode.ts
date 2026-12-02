@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it'
 import type { DocumentMode } from './types'
+import { materializeHtmlRuntimeStructure } from './htmlRuntimeState'
 
 export const DOCUMENT_MODES = {
   markdown: { label: 'Markdown', extension: 'md', mime: 'text/markdown' },
@@ -16,7 +17,7 @@ const plainMarkdown = new MarkdownIt({ html: true, linkify: false, typographer: 
 const textBlocks = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'CAPTION', 'DD', 'DETAILS', 'DIV', 'DL', 'DT', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TR', 'UL'])
 
 function readableHtml(source: string) {
-  const document = new DOMParser().parseFromString(source, 'text/html')
+  const document = new DOMParser().parseFromString(materializeHtmlRuntimeStructure(source), 'text/html')
   document.querySelectorAll('script, style, template, noscript, [hidden], [aria-hidden="true"]').forEach((node) => node.remove())
   document.querySelectorAll<HTMLElement>('[style]').forEach((node) => {
     if (node.style.display === 'none' || node.style.visibility === 'hidden') node.remove()

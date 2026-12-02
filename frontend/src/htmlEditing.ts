@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify'
 import { collectHtmlBlocks, getHtmlBlockId } from './htmlBlocks'
 import { mergeTextEdit } from './textChanges'
+import { materializeHtmlRuntimeStructure, refreshHtmlRuntimeState } from './htmlRuntimeState'
 
 export { getHtmlBlockId, getHtmlBlockLabel } from './htmlBlocks'
 
@@ -24,10 +25,12 @@ function serializeDocument(document: Document) {
 export function serializeHtml(document: Document) {
   const next = serializeDocument(document)
   const format = sourceFormats.get(document)
-  return format ? mergeTextEdit(format.normalized, next, format.source) : next
+  const source = format ? mergeTextEdit(format.normalized, next, format.source) : next
+  return refreshHtmlRuntimeState(source, format?.source)
 }
 
 export function createHtmlEditingDocument(source: string, snapshot?: { html: string; dynamicIds: string[] }, resolvedSource?: string) {
+  source = materializeHtmlRuntimeStructure(source)
   const original = new DOMParser().parseFromString(source, 'text/html')
   // Complete imported documents keep their original tag/doctype spelling.
   // Avoiding unrelated normalization also keeps independent tab edits disjoint.
@@ -39,6 +42,33 @@ export function createHtmlEditingDocument(source: string, snapshot?: { html: str
   const richElements = new Map<string, HTMLElement>()
   const originals = new Map(Array.from([original.body, ...original.body.querySelectorAll<HTMLElement>('*')], (element) => [getHtmlBlockId(element), element]))
   const dynamicIds = new Set(snapshot?.dynamicIds ?? [])
+  if (snapshot) {
+    // Saved runtime regions are now real editable content. Rebind every child,
+    // including rows that had no source ID when the script first created them.
+    let saved: { key?: string; id?: string; source?: string; children?: string }[] = []
+    try { saved = JSON.parse(original.querySelector('script[data-markword-saved-state]')?.textContent ?? '[]') } catch { /* No saved structure. */ }
+    if (Array.isArray(saved)) for (const state of saved) {
+      if (typeof state.children !== 'string') continue
+      const key = state.key ? '[data-markword-saved-key="' + CSS.escape(state.key) + '"]' : null
+      const id = state.id ? '#' + CSS.escape(state.id) : null
+      const target = (key && original.querySelector(key)) || (id && original.querySelector(id)) || null
+      const live = (key && preview.querySelector(key)) || (id && preview.querySelector(id))
+        || (state.source !== undefined && preview.querySelector('[' + SOURCE_ATTRIBUTE + '="' + CSS.escape(state.source) + '"]')) || null
+      if (!target || !live) continue
+      for (const element of [live, ...live.querySelectorAll('*')]) {
+        dynamicIds.delete(element.getAttribute(SOURCE_ATTRIBUTE) ?? '')
+        element.removeAttribute(SOURCE_ATTRIBUTE)
+      }
+      const bind = (element: Element, copy: Element) => {
+        if (element.tagName !== copy.tagName) return
+        const sourceId = getHtmlBlockId(element)
+        copy.setAttribute(SOURCE_ATTRIBUTE, sourceId)
+        dynamicIds.delete(sourceId)
+        Array.from(element.children).forEach((child, index) => { if (copy.children[index]) bind(child, copy.children[index]) })
+      }
+      bind(target, live)
+    }
+  }
   if (!snapshot) [preview.body, ...preview.body.querySelectorAll('*')].forEach((element) => element.setAttribute(SOURCE_ATTRIBUTE, getHtmlBlockId(element)))
   const sourceId = (element: Element) => element.getAttribute(SOURCE_ATTRIBUTE)
   const { blocks: renderedBlocks, elements: renderedElements } = collectHtmlBlocks(preview)

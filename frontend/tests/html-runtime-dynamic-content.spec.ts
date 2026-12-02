@@ -145,6 +145,19 @@ test('nested row controls and edited text survive startup rendering and keep del
     await expect(runtime(reopened).getByRole('checkbox', { name: '已付' })).not.toBeChecked()
     await expect(runtime(reopened).locator('#items li span').last()).toHaveText('電費已核對')
     await expect(runtime(reopened).getByRole('combobox', { name: '付款方式' })).toHaveValue('現金')
+    await reopened.getByRole('button', { name: 'Edit page', exact: true }).click()
+    const visual = reopened.frameLocator('iframe[title="HTML page preview"]')
+    await visual.getByRole('spinbutton', { name: '金額' }).fill('1100')
+    await visual.getByRole('combobox', { name: '付款方式' }).selectOption({ label: '轉帳' })
+    await visual.getByRole('checkbox', { name: '已付' }).check()
+    await reopened.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(reopened.locator('.save-status')).toHaveText('Saved locally')
+    await reopened.reload()
+    await expect(visual.locator('#items li span')).toHaveText(['伙食', '電費已核對'])
+    await expect(visual.getByRole('spinbutton', { name: '金額' })).toHaveValue('1100')
+    await expect(visual.getByRole('combobox', { name: '付款方式' })).toHaveValue('轉帳')
+    await expect(visual.getByRole('checkbox', { name: '已付' })).toBeChecked()
+    await reopened.getByRole('button', { name: 'Interactive preview', exact: true }).click()
     await runtime(reopened).locator('#items li').last().getByRole('button', { name: '刪除' }).click()
     await expect(runtime(reopened).locator('#items li span')).toHaveText(['伙食'])
   } finally { await context.close() }
@@ -265,3 +278,53 @@ test('rows added to an HTML table with an implicit tbody survive reopening and e
     await expect(portable.locator('#ledger td')).toHaveText(['電費', '950', '電費', '950'])
   } finally { await offline.close() }
 })
+
+
+for (const width of [1440, 360]) {
+  test('visual edits and undo keep every saved runtime row at ' + width + 'px', async ({ page, browser }, testInfo) => {
+    await page.setViewportSize({ width, height: width === 360 ? 740 : 900 })
+    await open(page)
+    for (const label of ['交通', '電費']) {
+      await runtime(page).locator('#item').fill(label)
+      await runtime(page).locator('#add').click()
+    }
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.locator('.save-status')).toHaveText('Saved locally')
+    await page.getByRole('button', { name: 'Edit page', exact: true }).click()
+    const preview = page.frameLocator('iframe[title="HTML page preview"]')
+    await expect(preview.locator('#items li span')).toHaveText(['伙食', '交通', '電費'])
+    await preview.locator('#items li').first().locator('[contenteditable]').first().fill('每日飲食')
+    await preview.locator('#items li').nth(1).locator('[contenteditable]').first().fill('通勤交通')
+    // A second visual field must not revive stale saved markup from the model.
+    await preview.locator('h1 [contenteditable]').first().fill('本月預算')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.locator('.save-status')).toHaveText('Saved locally')
+    await page.reload()
+    await expect(preview.locator('#items li span')).toHaveText(['每日飲食', '通勤交通', '電費'])
+    await expect(preview.locator('h1')).toHaveText('本月預算')
+    await preview.locator('#items li').last().locator('[contenteditable]').first().fill('電費待核對')
+    await page.keyboard.press('Control+z')
+    await expect(preview.locator('#items li span')).toHaveText(['每日飲食', '通勤交通', '電費'])
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.locator('.save-status')).toHaveText('Saved locally')
+    await page.getByRole('button', { name: 'Interactive preview', exact: true }).click()
+    await expect(runtime(page).locator('#items li span')).toHaveText(['每日飲食', '通勤交通', '電費'])
+    await runtime(page).locator('#items li').last().getByRole('button', { name: '刪除' }).click()
+    await expect(runtime(page).locator('#items li span')).toHaveText(['每日飲食', '通勤交通'])
+    await page.getByRole('button', { name: 'Export', exact: true }).click()
+    const pending = page.waitForEvent('download')
+    await page.getByRole('button', { name: /^Portable HTML/ }).click()
+    const file = testInfo.outputPath('edited-budget.html')
+    await (await pending).saveAs(file)
+    const context = await browser.newContext({ offline: true })
+    try {
+      const portable = await context.newPage()
+      await portable.goto(pathToFileURL(file).href)
+      await expect(portable.locator('#items li span')).toHaveText(['每日飲食', '通勤交通'])
+      await expect(portable.locator('h1')).toHaveText('本月預算')
+      await portable.locator('#item').fill('房租')
+      await portable.locator('#add').click()
+      await expect(portable.locator('#items li span')).toHaveText(['每日飲食', '通勤交通', '房租'])
+    } finally { await context.close() }
+  })
+}
