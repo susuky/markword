@@ -6,6 +6,9 @@ type Variables = Record<string, string | number>
 const LOCALE_KEY = 'markword.preference.locale'
 
 const ZH_TW: Record<string, string> = {
+  'Open HTML': '開啟 HTML',
+  'Paste an HTML page or an HTML code block.': '請貼上 HTML 頁面或 HTML 程式碼區塊。',
+  'Could not open HTML. Try again.': '無法開啟 HTML，請再試一次。',
   'Column': '欄',
   'Select all text': '全選文字',
   "Source": "原始碼",

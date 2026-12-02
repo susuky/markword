@@ -1,6 +1,6 @@
 import {
   AlignCenter, ArrowLeftRight, BarChart3, CheckCircle2, Circle,
-  Ellipsis, Eye, FileText, FolderOpen, Link2,
+  ClipboardPaste, Ellipsis, Eye, FileText, FolderOpen, Link2,
   Maximize2, Paperclip, Save, Search, Unlink2, AlertCircle, Table2, PanelsTopLeft, PanelTopClose, PanelTopOpen, Undo2, Redo2, Plus, LayoutTemplate,
 } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
@@ -20,6 +20,8 @@ import { AssetPanel } from './components/AssetPanel'
 import { CommandPalette, type CommandAction } from './components/CommandPalette'
 import { EditorPane, type EditorHandle } from './components/EditorPane'
 import { DocumentPanel } from './components/DocumentPanel'
+import { PasteHtmlDialog } from './components/PasteHtmlDialog'
+import { extractPastedHtml } from './aiHtmlImport'
 import { RenameDocumentDialog } from './components/RenameDocumentDialog'
 import { refreshHtmlRuntimeState } from './htmlRuntimeState'
 import { HtmlPreview, type HtmlPreviewHandle } from './components/HtmlPreview'
@@ -159,6 +161,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const [commandOpen, setCommandOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [pasteHtmlDraft, setPasteHtmlDraft] = useState<string | null>(null)
   const [shortcuts, setShortcuts] = useState(() => {
     try { return normalizeShortcuts(loadPreference('shortcuts', {})) }
     catch { return { ...DEFAULT_SHORTCUTS } }
@@ -998,6 +1001,14 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     await select((await createWorkspaceDocument('', { mode: 'markdown', theme: currentDocumentRef.current.theme, name: null })).id)
   }), [runDocumentAction])
 
+  const openPastedHtml = useCallback(async (html: string) => {
+    await runDocumentAction(async (_draft, select) => {
+      await select((await createWorkspaceDocument(html, { mode: 'html', theme: currentDocumentRef.current.theme, name: null })).id)
+    })
+    setShowHtmlSource(false)
+    setMobileView('preview')
+  }, [runDocumentAction])
+
   const openDocument = async (id: string, query?: string) => {
     if (id !== documentId) await runDocumentAction(async (_draft, select) => {
       const target = await getCurrentDraft(id)
@@ -1122,6 +1133,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     { id: 'commands', label: t('Open command palette'), run: () => setCommandOpen(true) },
     { id: 'documents', label: t('Documents'), description: t('Find and switch between saved documents'), keywords: 'notes workspace library 文件 工作區', run: () => { setImportSummaryOpen(false); setStatsOpen(false); setDocumentsOpen(true) } },
     { id: 'templates', label: t('Templates'), keywords: 'class notes reading study 模板 課堂 筆記', run: () => setTemplatesOpen(true) },
+    { id: 'paste-html', label: t('Paste HTML'), keywords: 'AI clipboard import code 貼上 人工智慧 HTML 程式碼', run: () => setPasteHtmlDraft('') },
     { id: 'new-document', label: t('New document'), keywords: 'create blank 新建 文件', run: () => { void createDocument().catch((error: Error) => showNotice(error.message)) } },
     { id: 'open', label: t('Open document or project'), description: t('Open Markdown, text, Mermaid, Word, HTML, or a Markword ZIP'), keywords: 'file upload import word docx html project 匯入 轉換 檔案 專案', run: () => void loadFile() },
     { id: 'assets', label: t('Manage local assets'), description: t('Images, video, audio, and attachments'), keywords: 'asset media image video attachment 圖片 影片 附件', run: () => { previewRef.current?.captureInsertion(); setAssetsOpen(true) } },
@@ -1189,7 +1201,15 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   }
 
   return (
-    <main className={`app-shell productivity-shell ${focusMode ? 'is-focus-mode' : ''} ${typewriterMode ? 'is-typewriter-mode' : ''} ${toolbarCollapsed ? 'is-toolbar-collapsed' : ''} ${canHideSource && !showVisualSource ? 'is-visual-only' : ''} ${documentsOpen || (mode === 'markdown' && !outlineCollapsed) ? 'has-sidebar' : ''} ${mobileOutlineOpen ? 'has-mobile-outline' : ''}`} data-document-mode={mode}>
+    <main className={`app-shell productivity-shell ${focusMode ? 'is-focus-mode' : ''} ${typewriterMode ? 'is-typewriter-mode' : ''} ${toolbarCollapsed ? 'is-toolbar-collapsed' : ''} ${canHideSource && !showVisualSource ? 'is-visual-only' : ''} ${documentsOpen || (mode === 'markdown' && !outlineCollapsed) ? 'has-sidebar' : ''} ${mobileOutlineOpen ? 'has-mobile-outline' : ''}`} data-document-mode={mode} onPasteCapture={(event) => {
+      if (mode !== 'markdown' || currentDocumentRef.current.markdown.trim() || !(event.target as Element).closest('.markdown-body')) return
+      const text = event.clipboardData.getData('text/plain')
+      const html = extractPastedHtml(text)
+      if (html === null) return
+      event.preventDefault()
+      event.stopPropagation()
+      void openPastedHtml(html).catch((error: Error) => { setPasteHtmlDraft(text); showNotice(error.message) })
+    }}>
       <input ref={fileInputRef} className="visually-hidden-file" type="file" disabled={importingWord} accept=".md,.markdown,.txt,.mmd,.mermaid,.docx,.html,.htm,.zip,text/plain,text/markdown,text/html,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/zip" onChange={(event) => {
         const file = event.target.files?.[0]
         if (file) void loadFile(file)
@@ -1231,6 +1251,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           <button className="toolbar-button utility-command" type="button" onClick={() => setCommandOpen(true)} aria-label={t('Command palette')} title={t('Command palette')}><Search size={17} aria-hidden="true" />{shortcuts.commands && <kbd>{formatShortcut(shortcuts.commands)}</kbd>}</button>
           <button className={`toolbar-button focus-trigger ${focusMode ? 'is-active' : ''}`} type="button" onClick={focusMode ? exitFocus : enterFocus} aria-pressed={focusMode} aria-label={t('Toggle focus mode')} title={t('Toggle focus mode')}><Maximize2 size={17} aria-hidden="true" /></button>
           <span className="header-divider" aria-hidden="true" />
+          <button className="toolbar-button paste-html-trigger" type="button" disabled={Boolean(fileBusy) || importingWord} onClick={() => setPasteHtmlDraft('')} aria-label={t('Paste HTML')} title={t('Paste HTML')}><ClipboardPaste size={17} aria-hidden="true" /><span>{t('Paste HTML')}</span></button>
           <button className="toolbar-button open-trigger" type="button" disabled={Boolean(fileBusy) || importingWord} onClick={() => void loadFile()} aria-label={t(importingWord ? 'Converting Word…' : 'Open document or project')} title={t('Open document or project')}><FolderOpen size={17} aria-hidden="true" /><span>{t(importingWord ? 'Converting Word…' : 'Open')}</span></button>
           <button className="toolbar-button save-trigger" type="button" disabled={Boolean(fileBusy) || assetBusy} onClick={() => void saveDocument()} aria-label={t(!IS_STATIC_DEPLOYMENT ? 'Save' : canSaveLocalFile ? 'Save file' : 'Download source')} title={t(!IS_STATIC_DEPLOYMENT ? 'Save' : canSaveLocalFile ? 'Save file' : 'Download source')}><Save size={17} aria-hidden="true" /><span>{t(fileBusy === 'saving' ? 'Saving…' : !IS_STATIC_DEPLOYMENT || canSaveLocalFile ? 'Save' : 'Download')}</span></button>
           <button className="toolbar-button workspace-toolbar-toggle" type="button" aria-label={t(toolbarCollapsed ? 'Show toolbar' : 'Hide toolbar')} title={t(toolbarCollapsed ? 'Show toolbar' : 'Hide toolbar')} aria-controls="workspace-tools" aria-expanded={!toolbarCollapsed} onClick={() => setToolbarCollapsed((collapsed) => !collapsed)}>{toolbarCollapsed ? <PanelTopOpen size={17} aria-hidden="true" /> : <PanelTopClose size={17} aria-hidden="true" />}</button>
@@ -1257,6 +1278,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
             {(close) => <div className="mobile-tool-panel" role="dialog" aria-label={t('More tools')}>
               <button type="button" onClick={() => { close(); commandActions.find(action => action.id === 'search')?.run() }}><Search size={17} />{t('Search document')}</button>
               {visualEditing && <button type="button" onClick={() => { close(); previewRef.current?.addBlock() }}><Plus size={17} />{t('Add content')}</button>}
+              <button type="button" onClick={() => { close(); setPasteHtmlDraft('') }}><ClipboardPaste size={17} />{t('Paste HTML')}</button>
               <button type="button" onClick={() => { close(); setTemplatesOpen(true) }}><LayoutTemplate size={17} />{t('Templates')}</button>
               <button type="button" onClick={() => { close(); editorRef.current?.undo() }}><Undo2 size={17} />{t('Undo')}</button>
               <button type="button" onClick={() => { close(); editorRef.current?.redo() }}><Redo2 size={17} />{t('Redo')}</button>
@@ -1355,6 +1377,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       {focusMode ? <button className="focus-exit" type="button" onClick={exitFocus}>{t('Esc to exit focus')}</button> : null}
       <CommandPalette open={commandOpen} actions={commandActions.filter((action) => action.id !== 'commands')} onClose={() => setCommandOpen(false)} />
       {renamingDocument && <RenameDocumentDialog initialName={title} onRename={renameCurrentDocument} onClose={() => setRenamingDocument(false)} />}
+      {pasteHtmlDraft !== null && <PasteHtmlDialog initialValue={pasteHtmlDraft} onOpen={openPastedHtml} onClose={() => setPasteHtmlDraft(null)} />}
       {templatesOpen && <TemplatePicker onChoose={template => void createFromTemplate(template)} onClose={() => setTemplatesOpen(false)} />}
       {helpOpen && <ShortcutHelp open onClose={() => setHelpOpen(false)} actions={commandActions} shortcuts={shortcuts} onChange={updateShortcuts} onReset={() => updateShortcuts({ ...DEFAULT_SHORTCUTS })} />}
       {exportPreviewOpen ? <ExportPreview markdown={markdown} mode={mode} captureHtml={() => htmlPreviewRef.current!.captureExport()} theme={theme} title={documentTitle(markdown, name)} style={exportStyle} onStyleChange={setExportStyle} settings={exportSettings} onSettingsChange={setExportSettings} mermaidFontSize={previewTypography.mermaidFontSize} onClose={() => setExportPreviewOpen(false)} /> : null}
