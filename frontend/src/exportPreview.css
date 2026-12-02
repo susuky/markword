@@ -37,8 +37,14 @@
   .export-preview-header { padding: 16px; }
   .export-preview-header .icon-button { width: 44px; height: 44px; }
   .export-preview-content { grid-template-columns: 1fr; }
-  .export-preview-settings { padding: 16px; border-right: 0; border-bottom: 1px solid var(--border); }
-  .export-preview-field { margin-bottom: 16px; }
+  .export-preview-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px 16px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .export-preview-field { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; margin: 0; }
+  .export-preview-field label, .export-preview-field select { grid-column: 1 / -1; }
+  .export-preview-field select { width: 100%; min-width: 0; min-height: 44px; }
+  .export-preview-field input[type="range"] { min-width: 0; min-height: 44px; margin: 0; }
+  .export-preview-settings > p, .export-preview-settings > button { grid-column: 1 / -1; margin: 0; }
+  .export-preview-settings > p { font-size: 12px; line-height: 1.5; }
+  .export-preview-settings > button { min-height: 44px; }
   .export-preview-document iframe { height: 400px; }
   .export-preview-footer { padding: 16px; }
 }

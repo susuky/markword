@@ -80,7 +80,7 @@ test('a missing attachment shows a recoverable preview error and keeps the origi
   expect((await page.locator('.cm-line').allTextContents()).join('\n')).toBe(source)
 })
 
-test('mobile settings in Traditional Chinese fit, keep workspace inert and return to the export trigger', async ({ page }) => {
+test('mobile settings in Traditional Chinese fit, keep workspace inert and return to the export trigger', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await expect(page.locator('.cm-content')).toBeEditable()
@@ -91,6 +91,14 @@ test('mobile settings in Traditional Chinese fit, keep workspace inert and retur
   const dialog = page.getByRole('dialog', { name: '匯出設定與預覽' })
   await expect(dialog).toBeVisible()
   await expect(page.frameLocator('iframe[title="匯出外觀"]').locator('h1')).toHaveText('中文匯出')
+  const visiblePreview = await dialog.evaluate(element => {
+    const frame = element.querySelector('iframe')!.getBoundingClientRect()
+    const footer = element.querySelector('.export-preview-footer')!.getBoundingClientRect()
+    const content = element.querySelector('.export-preview-content')!.getBoundingClientRect()
+    return Math.min(frame.bottom, footer.top) - Math.max(frame.top, content.top)
+  })
+  expect(visiblePreview).toBeGreaterThanOrEqual(250)
+  await page.screenshot({ path: testInfo.outputPath('mobile-export-preview.png') })
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   const box = (await dialog.boundingBox())!
   expect(box.x).toBeGreaterThanOrEqual(0)
