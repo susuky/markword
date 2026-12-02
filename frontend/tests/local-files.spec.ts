@@ -254,3 +254,33 @@ test('browsers without file pickers can open files, save locally, and export sou
   await expect(page.locator('.file-save-status')).toHaveCount(0)
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
+
+
+test('saving an HTML file embeds its resources and keeps file status in step with later edits', async ({ page, browser }) => {
+  await filePickers(page)
+  const origin = 'https://save-assets.example.test'
+  await page.route(origin + '/**', route => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: route.request().url().endsWith('.css') ? 'text/css' : 'text/javascript', body: route.request().url().endsWith('.css') ? 'h1{color:rgb(18,104,68)}' : 'document.querySelector("output").textContent="42";' }))
+  await page.goto('/')
+  await page.evaluate(() => { window.fileHarness.saveName = 'complete.html' })
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'Daily report.html', mimeType: 'text/html', buffer: Buffer.from('<!doctype html><html><head><link rel="stylesheet" href="' + origin + '/theme.css"></head><body><h1>Daily report</h1><p>First version.</p><output>Waiting</output><script src="' + origin + '/report.js"></script></body></html>') })
+  const frame = page.frameLocator('iframe[title="HTML page preview"]')
+  await expect(frame.locator('output')).toHaveText('42')
+  await saveAs(page)
+  await expect(page.locator('.file-save-status')).toContainText('Saved to file')
+  const saved = await readFile(page, 'complete.html')
+  expect(saved).not.toContain('./assets/')
+  const offline = await browser.newContext({ offline: true })
+  try {
+    const opened = await offline.newPage()
+    await opened.setContent(saved)
+    await expect(opened.locator('h1')).toHaveCSS('color', 'rgb(18, 104, 68)')
+    await expect(opened.locator('output')).toHaveText('42')
+    await expect(opened.locator('p')).toHaveText('First version.')
+  } finally { await offline.close() }
+  await frame.locator('p [data-markword-edit-text]').fill('Updated version.')
+  await expect(page.locator('.file-save-status')).toContainText('File has unsaved changes')
+  await saveAs(page)
+  await expect(page.locator('.file-save-status')).toContainText('Saved to file')
+  expect(await readFile(page, 'complete.html')).toContain('Updated version.')
+  expect(await storedSource(page)).toContain('./assets/')
+})

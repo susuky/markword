@@ -6,6 +6,7 @@ type Variables = Record<string, string | number>
 const LOCALE_KEY = 'markword.preference.locale'
 
 const ZH_TW: Record<string, string> = {
+  'Could not download {count} resources. Add these files in a project ZIP.': '有 {count} 個資源未能下載，請將這些檔案一併放入專案 ZIP。',
   'Open HTML': '開啟 HTML',
   'Paste an HTML page or an HTML code block.': '請貼上 HTML 頁面或 HTML 程式碼區塊。',
   'Could not open HTML. Try again.': '無法開啟 HTML，請再試一次。',

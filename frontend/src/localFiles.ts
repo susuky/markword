@@ -23,6 +23,7 @@ export const canSaveLocalFile = typeof fileWindow.showSaveFilePicker === 'functi
 export interface LinkedFile {
   handle: WritableFileHandle
   content: string
+  editorContent?: string
   byteLength: number
   mode: DocumentMode
 }

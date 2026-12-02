@@ -107,7 +107,7 @@ for (const action of ['import', 'new document'] as const) {
 }
 
 for (const width of [1440, 360]) {
-  test(`switching to interactions during an editing render stays usable at width ${width}`, async ({ page }) => {
+  test(`switching to interactions during an editing render stays usable at width ${width}`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: width === 360 ? 640 : 900 })
     let releaseImage!: () => void
     const imageReady = new Promise<void>(resolve => { releaseImage = resolve })
@@ -115,11 +115,11 @@ for (const width of [1440, 360]) {
       await imageReady
       await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>' })
     })
+    await request.post('/api/workspace/drafts/current', { data: {
+      content: source.replace('<h1>', '<img src="https://reports.example.test/slow.svg"><h1>'),
+      metadata: { mode: 'html' }, expectedVersion: null,
+    } })
     await page.goto('/')
-    await page.locator('input[type=file]').first().setInputFiles({
-      name: 'Rendering transition.html', mimeType: 'text/html',
-      buffer: Buffer.from(source.replace('<h1>', '<img src="https://reports.example.test/slow.svg"><h1>')),
-    })
     await expect(page.locator('.html-rendering')).toBeVisible()
     await page.getByRole('button', { name: 'Interactive preview', exact: true }).click()
     releaseImage()

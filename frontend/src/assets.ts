@@ -284,7 +284,7 @@ function requireReferencedAssets(paths: Iterable<string>, assets: ReadonlyMap<st
   }
 }
 
-export async function importLocalAssets(files: readonly File[], reservedPaths: ReadonlySet<string> = new Set()): Promise<StoredAsset[]> {
+export async function prepareLocalAssets(files: readonly File[], reservedPaths: ReadonlySet<string> = new Set()): Promise<StoredAsset[]> {
   const existing = await listAssets()
   const usedPaths = new Set([...existing.map((asset) => asset.path.toLocaleLowerCase()), ...reservedPaths])
   const now = Date.now()
@@ -305,6 +305,11 @@ export async function importLocalAssets(files: readonly File[], reservedPaths: R
       updatedAt: now + index,
     }
   })
+  return assets
+}
+
+export async function importLocalAssets(files: readonly File[], reservedPaths: ReadonlySet<string> = new Set()): Promise<StoredAsset[]> {
+  const assets = await prepareLocalAssets(files, reservedPaths)
   await putAssets(assets)
   return assets
 }

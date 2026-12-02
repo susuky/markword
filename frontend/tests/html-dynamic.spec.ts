@@ -269,9 +269,10 @@ test('a static copy keeps the rendered report, permits literal edits and leaves 
 })
 
 test('executing document scripts cannot access the parent, storage, network or navigate the preview', async ({ page }) => {
-  const requests: string[] = []
+  const requests: { url: string; type: string; cookie?: string; referer?: string }[] = []
   await page.route('https://dynamic-escape.invalid/**', async route => {
-    requests.push(route.request().url())
+    const request = route.request()
+    requests.push({ url: request.url(), type: request.resourceType(), cookie: request.headers().cookie, referer: request.headers().referer })
     await route.abort()
   })
   const probes = `<section><h2>Isolation probes</h2><output id="probe-results"></output><button type="button" id="navigate-self">Navigate this preview</button><button type="button" id="navigate-parent">Navigate parent</button></section>
@@ -309,7 +310,7 @@ document.getElementById('navigate-parent').addEventListener('click', () => { try
   await expect(page).toHaveURL(parentURL)
   await expect(page.locator('body')).not.toHaveAttribute('data-dynamic-escaped')
   expect(await page.evaluate(() => localStorage.getItem('dynamic-storage'))).toBe('original')
-  expect(requests).toEqual([])
+  expect(requests).toEqual([{ url: 'https://dynamic-escape.invalid/third-party.js', type: 'fetch', cookie: undefined, referer: undefined }])
 })
 
 

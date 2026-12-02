@@ -279,7 +279,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     : persistenceStatus === 'saved' ? IS_STATIC_DEPLOYMENT ? 'Saved in this browser' : 'Saved locally'
       : persistenceStatus === 'error' ? IS_STATIC_DEPLOYMENT ? 'Draft not saved. Download a backup.' : 'Could not save. Try again.'
         : persistenceStatus === 'saving' ? 'Saving…' : 'Draft not saved')
-  const fileDirty = linkedFile && (fileSaveFailed || linkedFile.content !== markdown || linkedFile.mode !== mode)
+  const fileDirty = linkedFile && (fileSaveFailed || (linkedFile.editorContent ?? linkedFile.content) !== markdown || linkedFile.mode !== mode)
   const fileSaveLabel = t(fileBusy === 'saving' ? 'Saving file…' : fileDirty ? 'File has unsaved changes' : 'Saved to file')
   const totalLines = Math.max(1, markdown.split('\n').length)
   const headings = useMemo(() => mode === 'markdown' ? collectHeadings(markdown) : [], [markdown, mode])
@@ -617,9 +617,14 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
           const content = await file.text()
           const html = new DOMParser().parseFromString(content, 'text/html')
           if (!html.querySelector('script#markword-source[type="application/json"]')) {
-            await openDocument(content, 'html', null,
+            const { importRemoteHtmlAssets } = await import('./remoteHtmlAssets')
+            const imported = await importRemoteHtmlAssets(content)
+            if (imported.assets.length) await refreshAssets()
+            const summary: ImportSummary | null = imported.assets.length || imported.warnings.length
+              ? { fileName: file.name, restoredSource: false, preservedHtml: true, warnings: imported.warnings } : null
+            await openDocument(imported.source, 'html', summary,
               picked && canSaveLocalFile ? { handle: picked.handle, content, byteLength: file.size, mode: 'html' } : null,
-              t('Opened {file}', { file: file.name }), file.name)
+              imported.warnings.length ? '' : t('Opened {file}', { file: file.name }), file.name)
             return
           }
           showNotice(t('Converting HTML…'))
@@ -689,15 +694,24 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
 
   const saveFile = useCallback(async (saveAs = false) => {
     if (fileBusyRef.current || wordImportBusyRef.current || assetBusy) return
-    if (!canSaveLocalFile) { downloadSource(); return }
+    if (!canSaveLocalFile) {
+      if (mode !== 'html') { void downloadSource(); return }
+      try {
+        const portable = await inlineHtmlAssets(await readCurrentSource(), await listAssets())
+        downloadBlob(portable, 'text/html;charset=utf-8', documentTitle(markdown, name) + '.html')
+        showNotice(t('Portable HTML downloaded'))
+      } catch (error) { showNotice(error instanceof Error ? error.message : t('Could not create portable HTML')) }
+      return
+    }
     fileBusyRef.current = true
     setFileBusy('saving')
     setFileError('')
     try {
       const source = await readCurrentSource()
-      const saved = await writeLocalFile(source, mode, `${documentTitle(markdown, name)}.${DOCUMENT_MODES[mode].extension}`, linkedFile, saveAs)
+      const fileContent = mode === 'html' ? await inlineHtmlAssets(source, await listAssets()) : source
+      const saved = await writeLocalFile(fileContent, mode, `${documentTitle(markdown, name)}.${DOCUMENT_MODES[mode].extension}`, linkedFile, saveAs)
       if (saved) {
-        setLinkedFile(saved)
+        setLinkedFile({ ...saved, editorContent: source })
         setFileSaveFailed(false)
         showNotice(t('Saved {file}', { file: saved.handle.name }))
       }
@@ -1003,11 +1017,20 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
 
   const openPastedHtml = useCallback(async (html: string) => {
     await runDocumentAction(async (_draft, select) => {
-      await select((await createWorkspaceDocument(html, { mode: 'html', theme: currentDocumentRef.current.theme, name: null })).id)
+      const { importRemoteHtmlAssets } = await import('./remoteHtmlAssets')
+      const imported = await importRemoteHtmlAssets(html)
+      if (imported.assets.length) await refreshAssets()
+      const summary: ImportSummary | null = imported.assets.length || imported.warnings.length
+        ? { fileName: (documentHeadingTitle(html, 'html') || 'HTML').slice(0, 250) + '.html', restoredSource: false, preservedHtml: true, warnings: imported.warnings } : null
+      await select((await createWorkspaceDocument(imported.source, {
+        mode: 'html', theme: currentDocumentRef.current.theme, name: null,
+        importSummary: summary ? JSON.stringify(summary) : null,
+      })).id)
+      setImportSummaryOpen(Boolean(imported.warnings.length))
     })
     setShowHtmlSource(false)
     setMobileView('preview')
-  }, [runDocumentAction])
+  }, [refreshAssets, runDocumentAction])
 
   const openDocument = async (id: string, query?: string) => {
     if (id !== documentId) await runDocumentAction(async (_draft, select) => {
