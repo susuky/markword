@@ -2,18 +2,19 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-Markword is a browser-based Markdown and HTML editor that opens in visual writing mode. Type directly on the page, start from a note template, or choose split view to work with the source. HTML documents share the same workspace, with text formatting, tables, diagrams, and drag-and-drop page layout.
+Markword is a visual editor for HTML documents generated with AI, with Markdown writing in the same workspace. Paste a page, edit its text and tables directly, operate its interactive controls, and save a complete HTML file for offline use. Split view keeps the source available when you need it.
 
 ![Markword single-page writing workspace](assets/markword-writing.png)
 
 ## Features
 
+- **Paste AI-generated HTML**: paste a complete HTML page or an HTML code block into an empty document, or choose **Paste HTML**. Referenced scripts, styles, fonts, and images are downloaded into the document workspace for editing and portable export.
 - **Single-page writing**: start in **Write**, edit text in place, press Enter to keep writing, and use `/` or **Add content** for headings, lists, quotes, code, tables, and dividers.
 - **Source and preview together**: switch to split editing with synchronized scrolling, a document outline, and search. Both views edit the same document and share undo/redo.
 - **HTML editing**: format text, merge and split table cells, drag blocks into columns, resize layouts, and edit embedded JSON data. Five note templates and six diagram types provide ready-to-edit starting points.
 - **Rich content**: editable code blocks with syntax highlighting, task checkboxes, a table editor, Mermaid diagrams, and math.
 - **Import and export**: open Markdown, text, Mermaid, HTML, Word (`.docx`), and project or workspace ZIP files. Export source, **Portable HTML**, **Project ZIP**, or **All documents ZIP**; the full edition also exports PDF and Word.
-- **Document organization**: search titles and full text with matching snippets; organize documents with folders, tags, favorites, and links between documents.
+- **Document organization**: search titles and full text with matching snippets, then open a result at the matching passage and keep editing; organize documents with folders, tags, favorites, and links between documents.
 - **Quick capture and backups**: the local edition shares documents, revision history, and attachments in one database. Press `Ctrl/Cmd+S` to save immediately, or download a project backup.
 - **Workspace controls**: a collapsible toolbar, eight preview themes, focus mode, word counts, mobile layouts, and English/Traditional Chinese interfaces.
 
@@ -83,7 +84,7 @@ Open or drop an `.html`/`.htm` file to create an HTML document in the current wo
 
 ![HTML source and visual page editing](assets/markword-html-editor.png)
 
-1. **Open a page**: choose an `.html`/`.htm` file, or paste a complete page or fragment into the source pane and select HTML mode.
+1. **Open a page**: paste a complete HTML page or a fenced HTML code block into an empty document. Use **Paste HTML** for a page or fragment while keeping your current document, or open/drop an `.html`/`.htm` file.
 2. **Edit the page**: click text or form fields to edit them. Use the text toolbar, table tools, canvas handles, or block settings to change the document. Changes share the source editor’s undo history.
 3. **Save or download**: `Ctrl/Cmd+S` saves the document. Use **Export** to download source HTML, **Portable HTML**, or a **Project ZIP**.
 
@@ -96,17 +97,19 @@ Open or drop an `.html`/`.htm` file to create an HTML document in the current wo
 
 **Templates** creates a new HTML document from **Class notes**, **Comparison**, **Reading notes**, **Study plan**, or **Essay outline**. Fill in the page directly. Charts also accept two columns pasted from a spreadsheet, and diagrams remain editable after saving and reopening.
 
-The downloaded file retains its original styles and scripts. Inline page scripts render charts and tables in an isolated frame. Use **Data** to edit embedded JSON fields and recalculate the page, or **Interactive preview** to operate its controls. External scripts, API calls, and navigation are blocked.
+Imported pages retain their styles and scripts. Referenced external resources are downloaded during HTML import and run in the isolated preview. Use **Data** to edit embedded JSON fields and recalculate the page, or **Interactive preview** to operate its controls. The editable preview waits for initial chart animations, with a bounded capture time for continuously animated pages. Runtime API calls and navigation remain blocked.
 
 Use **Create static copy** to turn the current rendered page into a separate editable document, including generated text and tables. The copy removes scripts and interactive buttons; the original document remains in the workspace.
 
-Use a project ZIP to keep HTML together with its local images, styles, scripts, and referenced resources. **Portable HTML** embeds local resources in one file for offline use. Opening a lone HTML file keeps its existing embedded resources and URLs. Visual edits may normalize markup whitespace and quoting.
+Use a project ZIP to keep HTML together with its local images, styles, scripts, and referenced resources. **Portable HTML** and HTML **Save as…** embed local resources in one file for offline use. Imports follow nested stylesheet and module references; **Import summary** names resources that could not be downloaded so you can include them in a project ZIP. **Download source** retains the editable source with separate local resources. Visual edits may normalize markup whitespace and quoting.
+
+On phones, table editing keeps row and column actions in one compact toolbar. Expand **More table tools** for merge, split, sizing, and appearance controls.
 
 Markword portable HTML restores its embedded editable source and document mode. Existing drafts from the former separate HTML page appear in the document list.
 
 ## Saving and exporting
 
-In the local workspace, computers connected to the same service can edit the same document together. Changes merge automatically and appear on other computers within about a second. **Save** or `Ctrl/Cmd+S` syncs immediately to the shared database. Unsent edits stay in the browser across reloads and sync when the connection returns; undo keeps other people's edits. The document sidebar stays open on desktop; selecting a document on mobile closes it to make room for editing. Use **Export → Save as…** to write a file, or download a format below. The Pages edition retains browser file saving and downloads.
+In the local workspace, your computers and phones connected to the same service can keep the same document open. Changes merge automatically and appear on your other devices within about a second. **Save** or `Ctrl/Cmd+S` syncs immediately to the shared database. Unsent edits stay in the browser across reloads and sync when the connection returns; undo preserves changes made on another device. Interactive HTML fields sync individually, so changes to different fields survive reconnection and simultaneous numeric edits remain complete values. The document sidebar stays open on desktop; selecting a document on mobile closes it to make room for editing. Use **Export → Save as…** to write a file, or download a format below. The Pages edition retains browser file saving and downloads.
 
 | Format | Use it for |
 | --- | --- |
@@ -121,7 +124,7 @@ In the local workspace, computers connected to the same service can edit the sam
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl/Cmd+S` | Save the current document |
-| `Ctrl/Cmd+F` | Search and replace in the source editor |
+| `Ctrl/Cmd+F` | Find and replace in the writing page or source editor |
 | `Ctrl/Cmd+K` | Open the workspace command palette |
 
 ### Drafts and backups
