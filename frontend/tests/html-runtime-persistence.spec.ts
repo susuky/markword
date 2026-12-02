@@ -85,7 +85,15 @@ for (const width of [1440, 360]) {
     expect(values).toEqual({ qty: '19', memo: '', approved: false, first: false, second: true, plan: 'express', total: '2375', runs: '2' })
     expect(saved).toContain("let runs=0; document.getElementById('calc').onclick=")
     expect(saved).toContain('<style>body{font:16px sans-serif}')
-    expect(saved).not.toMatch(/data-markword-(?:source|runtime|edit)-|Content-Security-Policy/)
+    const transientMetadata = await page.evaluate(html => {
+      const doc = new DOMParser().parseFromString(html, 'text/html')
+      return {
+        attributes: Array.from(doc.querySelectorAll('*')).flatMap(element =>
+          element.getAttributeNames().filter(name => /^data-markword-(?:source|runtime|edit)-/.test(name))),
+        csp: doc.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]').length,
+      }
+    }, saved)
+    expect(transientMetadata).toEqual({ attributes: [], csp: 0 })
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await page.reload()
     const editable = page.frameLocator('iframe[title="HTML page preview"]')
