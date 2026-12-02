@@ -309,3 +309,28 @@ test('table editor fits a phone and keeps its actions visible in Traditional Chi
   await expect(page.getByRole('dialog', { name: '編輯表格', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '套用變更', exact: true })).toBeInViewport()
 })
+
+for (const width of [320, 360, 390]) {
+  test(`two-column editing exposes both cells and dimensions at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 700 })
+    await page.goto('/')
+    await page.locator('.cm-content').fill('# Budget\n\n| Item | Amount |\n| --- | ---: |\n| Books | 800 |')
+    await page.getByRole('tab', { name: 'Write', exact: true }).click()
+    await page.locator('.markdown-body tbody td').first().dblclick()
+    const dialog = page.getByRole('dialog', { name: 'Edit table', exact: true })
+    const rightCell = dialog.getByRole('textbox', { name: 'Row 1, column 2', exact: true })
+    await expect(rightCell).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByRole('button', { name: 'Delete row 1', exact: true })).toBeInViewport({ ratio: 1 })
+    expect(await dialog.locator('.table-editor__scroll').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+    await rightCell.fill('1000')
+    await dialog.getByRole('spinbutton', { name: 'Column 1 width', exact: true }).fill('120')
+    await dialog.getByRole('spinbutton', { name: 'Row 2 height', exact: true }).fill('56')
+    await page.screenshot({ path: testInfo.outputPath('mobile-table.png') })
+    await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click()
+    await expect(page.locator('.markdown-body tbody td').nth(1)).toHaveText('1000')
+    await page.locator('.markdown-body tbody td').first().dblclick()
+    await expect(dialog.getByRole('spinbutton', { name: 'Column 1 width', exact: true })).toHaveValue('120')
+    await expect(dialog.getByRole('spinbutton', { name: 'Row 2 height', exact: true })).toHaveValue('56')
+    await expect(rightCell).toHaveValue('1000')
+  })
+}

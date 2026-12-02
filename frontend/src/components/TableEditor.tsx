@@ -1,5 +1,5 @@
 import { Columns3, Plus, Rows3, Trash2, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
 import { useI18n } from '../i18n'
 import { clipboardTable, MAX_TABLE_CELLS, TABLE_SIZE_ERROR, type TableAlignment, type TableData } from '../tableEditing'
 import { MAX_TABLE_DIMENSION, MIN_TABLE_COLUMN_WIDTH, MIN_TABLE_ROW_HEIGHT } from '../tableLayout'
@@ -107,7 +107,7 @@ export function TableEditor({ initial, existing, onApply, onClose }: {
         <span>{t('{rows} rows · {columns} columns', { rows: data.rows.length, columns: width })}</span>
       </div>
       <div className="table-editor__scroll">
-        <table ref={gridRef} aria-label={t('Table cells')}>
+        <table ref={gridRef} aria-label={t('Table cells')} style={{ '--table-columns': width } as CSSProperties}>
           <thead><tr><th className="table-editor__row-label" aria-label={t('Row')} />{data.alignments.map((alignment, column) => <th key={column} scope="col">
             <div className="table-editor__column">
               <span>{t('Column {number}', { number: column + 1 })}</span>
@@ -120,7 +120,7 @@ export function TableEditor({ initial, existing, onApply, onClose }: {
               const next = event.target.value as TableAlignment
               setData((current) => ({ ...current, alignments: current.alignments.map((value, x) => x === column ? next : value) }))
             }}>
-              <option value="">{t('Default alignment')}</option><option value="left">{t('Align left')}</option><option value="center">{t('Align center')}</option><option value="right">{t('Align right')}</option>
+              <option value="">{t('Default')}</option><option value="left">{t('Left')}</option><option value="center">{t('Center')}</option><option value="right">{t('Right')}</option>
             </select>
             <div className="table-editor__dimension"><input type="number" min={MIN_TABLE_COLUMN_WIDTH} max={MAX_TABLE_DIMENSION} step="any"
               aria-label={t('Column {number} width', { number: column + 1 })}

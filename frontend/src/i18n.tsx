@@ -424,6 +424,7 @@ const ZH_TW: Record<string, string> = {
   'Delete column {number}': '刪除第 {number} 欄',
   'Delete row {number}': '刪除第 {number} 列',
   'Alignment for column {number}': '第 {number} 欄對齊方式',
+  'Default': '預設',
   'Default alignment': '預設對齊',
   'Align left': '靠左對齊',
   'Align center': '置中對齊',

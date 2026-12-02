@@ -45,3 +45,15 @@
 @media (max-width: 360px) {
   .pane--editor .pane-title > svg { display: none; }
 }
+
+@media (max-width: 600px) {
+  .table-editor table { table-layout: fixed; min-width: calc(var(--table-columns) * 96px + 96px); }
+  .table-editor thead th { padding: 6px 4px; }
+  .table-editor .table-editor__row-label { width: 52px; min-width: 52px; padding: 4px; }
+  .table-editor textarea { min-width: 0; padding: 10px 6px; }
+  .table-editor__column { gap: 0; font-size: 12px; }
+  .table-editor__dimension { gap: 0; }
+  .table-editor__dimension input { min-width: 0; padding-inline: 3px; }
+  .table-editor__dimension > span { display: none; }
+  .table-editor__header p, .table-editor__footer p, .table-editor__toolbar > span { display: none; }
+}
