@@ -1,6 +1,6 @@
 import { inlineHtmlAssets, referencedHtmlAssetPaths } from '../htmlAssets'
 import { listAssets } from '../storage'
-import { ArrowDown, ArrowUp, Database, Eye, Pencil, FilePlus2, ChevronUp, Copy, GripVertical, ImagePlus, Layers, Link2, ListTree, Plus, Settings2, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Database, Play, Pencil, FilePlus2, ChevronUp, Copy, GripVertical, ImagePlus, Layers, Link2, ListTree, Plus, Settings2, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import { blobToDataUrl, MAX_EXPORT_IMAGE_BYTES } from '../assets'
 import { createHtmlEditingDocument, createStaticHtml, getHtmlBlockId, getHtmlBlockLabel, isEditableLink, serializeHtml } from '../htmlEditing'
@@ -818,10 +818,10 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
         </optgroup>
       </select>}
       {scripted && <>
-        <button type="button" className="toolbar-button" aria-label={t(interactive ? 'Edit page' : 'Interactive preview')} aria-pressed={interactive} onClick={async () => {
+        <button type="button" className="toolbar-button html-mode-toggle" aria-label={t(interactive ? 'Edit page' : 'Interactive preview')} aria-pressed={interactive} onClick={async () => {
           try { if (interactive) await flushRuntime(); setRendering(false); setInteractive(!interactive) }
           catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save. Try again.') }
-        }}>{interactive ? <Pencil size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}<span>{t(interactive ? 'Edit page' : 'Interactive preview')}</span></button>
+        }}>{interactive ? <Pencil size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}<span>{t(interactive ? 'Edit page' : 'Interactive preview')}</span><span className="html-mode-label-compact" aria-hidden="true">{t(interactive ? 'Edit' : 'Interact')}</span></button>
         <button type="button" className="toolbar-button" aria-label={t('Data')} aria-expanded={dataOpen} onClick={() => setDataOpen((open) => !open)}><Database size={17} aria-hidden="true" /><span>{t('Data')}</span></button>
         <button type="button" className="toolbar-button" aria-label={t('Create static copy')} disabled={rendering} onClick={() => setConfirmStatic(true)}><FilePlus2 size={17} aria-hidden="true" /><span>{t('Create static copy')}</span></button>
       </>}

@@ -52,6 +52,8 @@ const ZH_TW: Record<string, string> = {
   "Interactive HTML preview": "HTML 互動預覽",
   "Edit page": "編輯頁面",
   "Interactive preview": "互動預覽",
+  "Interact": "互動",
+  "Edit": "編輯",
   "Edit data": "編輯資料",
   "Data": "資料",
   'Page structure': '內容大綱',
