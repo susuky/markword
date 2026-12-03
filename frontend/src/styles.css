@@ -44,8 +44,8 @@
 .export-style-picker button.is-selected { border-color: #88b9aa; color: var(--accent); background: var(--accent-soft); }
 .export-style-picker strong { font-size: 13px; }
 .export-style-picker small { color: var(--muted); font-size: 12px; line-height: 1.5; }
-.export-menu__section { display: grid; gap: 4px; padding: 12px 0 4px; border-top: 1px solid var(--border); }
-.export-menu__section > button { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 8px; border: 0; border-radius: 7px; background: transparent; text-align: left; }
+.export-menu__section { display: grid; gap: 2px; padding: 8px 0 4px; border-top: 1px solid var(--border); }
+.export-menu__section > button { min-height: 44px; display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 8px; border: 0; border-radius: 7px; background: transparent; text-align: left; }
 .export-menu__section > button:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
 .export-menu__section > button > span { display: grid; gap: 4px; }
 .export-menu__section strong { font-size: 14px; }
@@ -250,3 +250,8 @@
 .stats-grid dd { margin: 5px 0 0; font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .clear-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 40px; border: 1px solid #eac9c9; border-radius: 7px; color: #a32929; background: var(--surface); font-size: 13px; }
 .clear-button:hover { background: #fff4f4; }
+
+.export-menu__heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px 4px; }
+.export-menu__heading > strong { font-size: 15px; }
+.export-menu__heading > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-soft); font-size: 14px; }
+.export-menu__heading > button:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }

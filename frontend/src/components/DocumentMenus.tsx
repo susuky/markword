@@ -100,12 +100,22 @@ export function ExportMenu({ mode, disabled, exporting, clientExporting, exportS
 }) {
   const { t } = useI18n()
   const busy = Boolean(exporting || clientExporting)
+  const pdfHint = mode !== 'html' || IS_STATIC_DEPLOYMENT
+    ? IS_STATIC_DEPLOYMENT ? t('Not available here. Download HTML and print to PDF.') : hasAssets ? t('Supports PNG, JPEG, GIF, WebP and BMP images') : t('Uses the {style} print layout', { style: t(EXPORT_STYLES[exportStyle].label) })
+    : ''
+  const wordHint = mode !== 'html' || IS_STATIC_DEPLOYMENT
+    ? IS_STATIC_DEPLOYMENT ? t('Word export is not available in this edition.') : hasAssets ? t('Supports PNG, JPEG, GIF, WebP and BMP images') : t('Uses the current palette and remains editable')
+    : ''
+  const htmlHint = mode === 'html' ? t('Embeds local images, styles and scripts') : t('Embeds the {style} layout, editable source and local assets', { style: t(EXPORT_STYLES[exportStyle].label) })
   return (
     <ToolbarMenu primary disabled={busy} label={t(busy ? 'Preparing download…' : 'Export')} trigger={<><Download size={17} aria-hidden="true" /><span>{t(busy ? 'Preparing download…' : 'Export')}</span></>}>
       {(close) => <div className="export-menu" role="dialog" aria-label={t('Download and export')}>
-        <div className="menu-heading"><strong>{t('Download and export')}</strong>{mode !== 'html' ? <span>{t('Layouts apply to HTML and PDF')}</span> : null}</div>
+        <div className="export-menu__heading">
+          <strong>{t('Export')}</strong>
+          <button type="button" disabled={disabled} aria-label={t('Export settings and preview')} title={t('Export settings and preview')} onClick={() => { close(); onPreview() }}><Settings2 size={18} aria-hidden="true" /><span>{t('Preview')}</span></button>
+        </div>
         {mode !== 'html' ? <details className="export-style-picker">
-          <summary>
+          <summary title={t('Layouts apply to HTML and PDF')}>
             <span>{t('Document layout')}</span>
             <strong>{t(EXPORT_STYLES[exportStyle].label)}</strong>
             <ChevronDown size={16} aria-hidden="true" />
@@ -115,20 +125,19 @@ export function ExportMenu({ mode, disabled, exporting, clientExporting, exportS
           </button>)}</div>
         </details> : null}
         <div className="export-menu__section">
-          <button type="button" disabled={disabled} onClick={() => { close(); onPreview() }}><Settings2 size={18} aria-hidden="true" /><span><strong>{t('Export settings and preview')}</strong><small>{t('Check paper size, margins and font size before downloading')}</small></span></button>
-          <span>{t('Source and web')}</span>
-          {onSaveAs ? <button type="button" disabled={disabled} onClick={() => { close(); onSaveAs() }}><Save size={18} aria-hidden="true" /><span><strong>{t('Save as…')}</strong><small>{t('Choose a file name and location')}</small></span></button> : null}
-          <button type="button" disabled={disabled} onClick={() => { close(); onSource() }}><FileDown size={18} aria-hidden="true" /><span><strong>{mode === 'html' ? 'HTML' : t(DOCUMENT_MODES[mode].label)}</strong><small>{t('Keep the editable source')}</small></span></button>
-          <button type="button" disabled={disabled} onClick={() => { close(); onProject('document') }}><Archive size={18} aria-hidden="true" /><span><strong>{t('Project ZIP')}</strong><small>{t('Document and referenced local assets')}</small></span></button>
-          <button type="button" disabled={disabled} onClick={() => { close(); onProject('all') }}><Archive size={18} aria-hidden="true" /><span><strong>{t('Document + asset library ZIP')}</strong><small>{t('Current document and all local assets; revisions not included')}</small></span></button>
-          <button type="button" onClick={() => { close(); onWorkspace() }}><Archive size={18} aria-hidden="true" /><span><strong>{t('All documents ZIP')}</strong><small>{t('Documents, folders, tags and local assets')}</small></span></button>
-          <button type="button" disabled={disabled} onClick={() => { close(); onHtml() }}><Code2 size={18} aria-hidden="true" /><span><strong>{t('Portable HTML')}</strong><small>{mode === 'html' ? t('Embeds local images, styles and scripts') : t('Embeds the {style} layout, editable source and local assets', { style: t(EXPORT_STYLES[exportStyle].label) })}</small></span></button>
+          <span>{t('Document formats')}</span>
+          {onSaveAs ? <button type="button" disabled={disabled} aria-label={t('Save as…') + ' ' + t('Choose a file name and location')} onClick={() => { close(); onSaveAs() }}><Save size={18} aria-hidden="true" /><span><strong>{t('Save as…')}</strong></span></button> : null}
+          <button type="button" disabled={disabled} aria-label={(mode === 'html' ? 'HTML' : t(DOCUMENT_MODES[mode].label)) + ' ' + t('Keep the editable source')} onClick={() => { close(); onSource() }}><FileDown size={18} aria-hidden="true" /><span><strong>{mode === 'html' ? 'HTML' : t(DOCUMENT_MODES[mode].label)}</strong></span></button>
+          <button type="button" disabled={disabled} aria-label={t('Portable HTML') + ' ' + htmlHint} title={htmlHint} onClick={() => { close(); onHtml() }}><Code2 size={18} aria-hidden="true" /><span><strong>{t('Portable HTML')}</strong><small>{t('Includes local assets')}</small></span></button>
+          <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} aria-label={'PDF' + (pdfHint ? ' ' + pdfHint : '')} title={pdfHint || undefined} onClick={() => { close(); onExport('pdf') }}><Download size={18} aria-hidden="true" /><span><strong>PDF</strong>{IS_STATIC_DEPLOYMENT ? <small>{pdfHint}</small> : null}</span></button>
+          <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} aria-label={'Word' + (wordHint ? ' ' + wordHint : '')} title={wordHint || undefined} onClick={() => { close(); onExport('docx') }}><FileText size={18} aria-hidden="true" /><span><strong>Word</strong>{IS_STATIC_DEPLOYMENT ? <small>{wordHint}</small> : null}</span></button>
+          {hasAssets && !IS_STATIC_DEPLOYMENT ? <span>{t('For video, audio and other attachments, use a ZIP.')}</span> : null}
         </div>
         <div className="export-menu__section">
-          <span>{t('Document formats')}</span>
-          <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} onClick={() => { close(); onExport('pdf') }}><Download size={18} aria-hidden="true" /><span><strong>PDF</strong>{mode !== 'html' || IS_STATIC_DEPLOYMENT ? <small>{IS_STATIC_DEPLOYMENT ? t('Not available here. Download HTML and print to PDF.') : hasAssets ? t('Supports PNG, JPEG, GIF, WebP and BMP images') : t('Uses the {style} print layout', { style: t(EXPORT_STYLES[exportStyle].label) })}</small> : null}</span></button>
-          <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} onClick={() => { close(); onExport('docx') }}><FileText size={18} aria-hidden="true" /><span><strong>Word</strong>{mode !== 'html' || IS_STATIC_DEPLOYMENT ? <small>{IS_STATIC_DEPLOYMENT ? t('Word export is not available in this edition.') : hasAssets ? t('Supports PNG, JPEG, GIF, WebP and BMP images') : t('Uses the current palette and remains editable')}</small> : null}</span></button>
-          {hasAssets && !IS_STATIC_DEPLOYMENT ? <span>{t('For video, audio and other attachments, use a ZIP.')}</span> : null}
+          <span>{t('ZIP archives')}</span>
+          <button type="button" disabled={disabled} aria-label={t('Project ZIP') + ' ' + t('Document and referenced local assets')} onClick={() => { close(); onProject('document') }}><Archive size={18} aria-hidden="true" /><span><strong>{t('Project ZIP')}</strong><small>{t('Document + used assets')}</small></span></button>
+          <button type="button" disabled={disabled} onClick={() => { close(); onProject('all') }}><Archive size={18} aria-hidden="true" /><span><strong>{t('Document + asset library ZIP')}</strong><small>{t('Current document and all local assets; revisions not included')}</small></span></button>
+          <button type="button" onClick={() => { close(); onWorkspace() }}><Archive size={18} aria-hidden="true" /><span><strong>{t('All documents ZIP')}</strong><small>{t('Documents, folders, tags and local assets')}</small></span></button>
         </div>
       </div>}
     </ToolbarMenu>
