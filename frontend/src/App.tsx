@@ -1257,7 +1257,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       <div className="workspace-sidebar">
         {mode === 'markdown' && mobileOutlineOpen ? <button className="outline-scrim" type="button" aria-label={t('Collapse document outline')} onClick={() => setMobileOutlineOpen(false)} /> : null}
         {documentsOpen ? <DocumentPanel currentId={documentId} busy={Boolean(fileBusy) || assetBusy || Boolean(clientExporting)} onClose={closeDocuments}
-          onOpen={openDocument} onDuplicate={duplicateDocument} onRename={renameDocument} onOrganize={organizeDocument} onTrash={trashDocument} onRestore={restoreDocument}
+          onCreate={createDocument} onOpen={openDocument} onDuplicate={duplicateDocument} onRename={renameDocument} onOrganize={organizeDocument} onTrash={trashDocument} onRestore={restoreDocument}
           onSaveCopy={persistenceStatus === 'conflict' ? () => duplicateDocument(documentId) : undefined} /> : null}
         {mode === 'markdown' && !documentsOpen ? <OutlinePanel mobileOpen={mobileOutlineOpen} onMobileClose={() => setMobileOutlineOpen(false)} headings={headings} collapsed={outlineCollapsed} activeLine={activeLine} onCollapsedChange={setOutlineCollapsed} onJump={(line) => {
           if (visualEditing && !showVisualSource) {

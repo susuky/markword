@@ -45,8 +45,10 @@ test('document ZIP keeps its organization and editable source when reopened', as
   await page.locator('.activity-rail').getByRole('button', { name: 'Documents', exact: true }).click()
   const panel = page.getByRole('complementary', { name: 'Documents', exact: true })
   await panel.getByRole('button', { name: 'Favorites', exact: true }).click()
+  await panel.getByRole('button', { name: 'Document filters', exact: true }).click()
   await panel.getByRole('combobox', { name: 'Filter by folder' }).selectOption('歷史/世界史')
   await panel.getByRole('combobox', { name: 'Filter by tag' }).selectOption('期末')
+  await page.keyboard.press('Escape')
   await expect(panel.locator('.document-list__open')).toHaveCount(2)
 })
 

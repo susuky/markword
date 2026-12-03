@@ -1,4 +1,4 @@
-import { Copy, Ellipsis, FileText, FolderOpen, Link2, RotateCcw, Search, Star, Trash2, X } from 'lucide-react'
+import { Copy, Ellipsis, FileText, FolderOpen, Link2, Plus, RotateCcw, Search, SlidersHorizontal, Star, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useI18n } from '../i18n'
 import { documentName, listWorkspaceDrafts, loadPreference, savePreference, subscribeToDocuments, type DraftMetadata } from '../storage'
@@ -16,6 +16,7 @@ interface DocumentPanelProps {
   currentId: string
   busy: boolean
   onClose: () => void
+  onCreate: () => Promise<void>
   onOpen: (id: string, query?: string) => Promise<void>
   onDuplicate: (id: string) => Promise<void>
   onRename: (id: string, name: string, version: number) => Promise<void>
@@ -34,13 +35,17 @@ function Highlight({ text, terms }: { text: string; terms: string[] }) {
   return <>{text.split(pattern).map((part, index) => terms.includes(part.toLocaleLowerCase()) ? <mark key={index}>{part}</mark> : part)}</>
 }
 
-export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, onRename, onOrganize, onTrash, onRestore, onSaveCopy }: DocumentPanelProps) {
+export function DocumentPanel({ currentId, busy, onClose, onCreate, onOpen, onDuplicate, onRename, onOrganize, onTrash, onRestore, onSaveCopy }: DocumentPanelProps) {
   const { locale, t } = useI18n()
   const mobile = useSyncExternalStore(subscribeToMobile, () => mobileQuery.matches)
   const [documents, setDocuments] = useState<SearchableDocument[]>([])
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState(() => loadPreference('document-search', ''))
   const [filters, setFilters] = useState<Filters>(() => ({ ...defaultFilters, ...loadPreference('document-filters', defaultFilters) }))
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const filtersRef = useRef<HTMLDivElement>(null)
+  const filterTriggerRef = useRef<HTMLButtonElement>(null)
+  const filterCount = Number(Boolean(filters.folder)) + Number(Boolean(filters.tag))
   const trash = filters.view === 'trash'
   const [renaming, setRenaming] = useState<{ id: string; name: string; version: number } | null>(null)
   const [organizing, setOrganizing] = useState<{ id: string; folder: string; tags: string; favorite: boolean; version: number } | null>(null)
@@ -82,6 +87,19 @@ export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, o
   }, [refresh])
   useEffect(() => { savePreference('document-filters', filters) }, [filters])
   useEffect(() => { savePreference('document-search', query) }, [query])
+  useEffect(() => {
+    if (!filtersOpen) return
+    filtersRef.current?.querySelector('select')?.focus()
+    const dismiss = (event: PointerEvent) => {
+      if (!filtersRef.current?.contains(event.target as Node)) setFiltersOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [filtersOpen])
+  const closeFilters = () => {
+    setFiltersOpen(false)
+    filterTriggerRef.current?.focus()
+  }
   const run = async (action: DocumentAction, retry = false) => {
     setMessage('')
     retryAction.current = action
@@ -99,6 +117,7 @@ export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, o
   const filtered = Boolean(query.trim() || filters.folder || filters.tag || filters.view === 'favorites')
   const changeView = (view: Filters['view']) => {
     setFilters((current) => ({ ...current, view, folder: '', tag: '' }))
+    setFiltersOpen(false)
     setRenaming(null); setOrganizing(null); setLink(null); clearAction()
   }
   const copyLink = async (document: SearchableDocument) => {
@@ -114,27 +133,34 @@ export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, o
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
     if (event.key === 'Escape') {
       event.stopPropagation()
+      if (filtersOpen) { closeFilters(); return }
       if (renaming || organizing || link) { setRenaming(null); setOrganizing(null); setLink(null); clearAction() } else onClose()
     }
   }}>
-    <header><h2>{t('Documents')}</h2><button type="button" className="icon-button" onClick={onClose} aria-label={t('Close documents')}><X size={18} aria-hidden="true" /></button></header>
-    <label className="document-panel__search"><Search size={16} aria-hidden="true" /><input ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search all documents')} aria-label={t('Search documents')} /></label>
+    <header><h2>{t('Documents')}</h2><div className="document-panel__actions"><button type="button" className="icon-button" disabled={busy} onClick={() => void run(async () => { await onCreate(); savePreference('document-search', ''); savePreference('document-filters', defaultFilters); setQuery(''); setFilters(defaultFilters); if (mobile) onClose() })} aria-label={t('New document')} title={t('New document')}><Plus size={19} aria-hidden="true" /></button><button type="button" className="icon-button" onClick={onClose} aria-label={t('Close documents')}><X size={18} aria-hidden="true" /></button></div></header>
+    <div className="document-panel__search-row">
+      <label className="document-panel__search"><Search size={16} aria-hidden="true" /><input ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search all documents')} aria-label={t('Search documents')} /></label>
+      <div className="document-panel__filter-menu" ref={filtersRef} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setFiltersOpen(false) }}>
+        <button ref={filterTriggerRef} type="button" className={'document-filter-trigger ' + (filterCount ? 'is-active' : '')} aria-label={t('Document filters')} title={[t('Document filters'), filters.folder && filters.folder.replaceAll('/', ' / '), filters.tag && '#' + filters.tag].filter(Boolean).join(' · ')} aria-haspopup="dialog" aria-expanded={filtersOpen} aria-controls="document-filters" onClick={() => setFiltersOpen((value) => !value)}><SlidersHorizontal size={17} aria-hidden="true" />{filterCount ? <span className="document-filter-count">{filterCount}</span> : null}</button>
+        {filtersOpen ? <div id="document-filters" className="document-panel__filters" role="dialog" aria-label={t('Document filters')}>
+          <label>{t('Folder')}<select aria-label={t('Filter by folder')} value={filters.folder} onChange={(event) => setFilters({ ...filters, folder: event.target.value })}>
+            <option value="">{t('All folders')}</option><option value="__unfiled__">{t('Unfiled')}</option>
+            {filters.folder && filters.folder !== '__unfiled__' && !folders.includes(filters.folder) ? <option value={filters.folder}>{filters.folder}</option> : null}
+            {folders.map((folder) => <option key={folder} value={folder}>{folder.replaceAll('/', ' / ')}</option>)}
+          </select></label>
+          <label>{t('Tags')}<select aria-label={t('Filter by tag')} value={filters.tag} onChange={(event) => setFilters({ ...filters, tag: event.target.value })}>
+            <option value="">{t('All tags')}</option>
+            {filters.tag && !tags.includes(filters.tag) ? <option value={filters.tag}>{filters.tag}</option> : null}
+            {tags.map((tag) => <option key={tag} value={tag}>#{tag}</option>)}
+          </select></label>
+          <div className="document-filter-actions"><button type="button" disabled={!filterCount} onClick={() => setFilters({ ...filters, folder: '', tag: '' })}>{t('Clear filters')}</button><button type="button" onClick={closeFilters}>{t('Done')}</button></div>
+        </div> : null}
+      </div>
+    </div>
     <div className="document-panel__tabs" role="group" aria-label={t('Document list')}>
       <button type="button" aria-pressed={filters.view === 'all'} onClick={() => changeView('all')}>{t('Documents')}</button>
       <button type="button" aria-pressed={filters.view === 'favorites'} onClick={() => changeView('favorites')}><Star size={14} aria-hidden="true" />{t('Favorites')}</button>
       <button type="button" aria-pressed={trash} onClick={() => changeView('trash')}><Trash2 size={14} aria-hidden="true" />{t('Trash')}</button>
-    </div>
-    <div className="document-panel__filters" role="group" aria-label={t('Document filters')}>
-      <select aria-label={t('Filter by folder')} value={filters.folder} onChange={(event) => setFilters({ ...filters, folder: event.target.value })}>
-        <option value="">{t('All folders')}</option><option value="__unfiled__">{t('Unfiled')}</option>
-        {filters.folder && filters.folder !== '__unfiled__' && !folders.includes(filters.folder) ? <option value={filters.folder}>{filters.folder}</option> : null}
-        {folders.map((folder) => <option key={folder} value={folder}>{folder.replaceAll('/', ' / ')}</option>)}
-      </select>
-      <select aria-label={t('Filter by tag')} value={filters.tag} onChange={(event) => setFilters({ ...filters, tag: event.target.value })}>
-        <option value="">{t('All tags')}</option>
-        {filters.tag && !tags.includes(filters.tag) ? <option value={filters.tag}>{filters.tag}</option> : null}
-        {tags.map((tag) => <option key={tag} value={tag}>#{tag}</option>)}
-      </select>
     </div>
     {message || readError || onSaveCopy ? <p className="document-panel__message" role="alert">
       {message || readError || t('Another tab saved changes. Save a copy to keep these edits.')}
@@ -148,8 +174,10 @@ export function DocumentPanel({ currentId, busy, onClose, onOpen, onDuplicate, o
           <button type="button" className="document-list__open" disabled={busy || trash} aria-current={currentId === document.id ? 'page' : undefined} onClick={() => void run(async () => { await onOpen(document.id, documentMatchQuery(document.text, query)); if (mobile) onClose() })} title={document.name}>
             <FileText size={16} aria-hidden="true" /><span>
               <strong>{document.favorite ? <Star size={12} className="document-list__star" aria-label={t('Favorite')} /> : null}<Highlight text={document.name} terms={terms} /></strong>
-              <small>{document.folder ? document.folder.replaceAll('/', ' / ') : new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(document.updatedAt)}</small>
-              {document.tags.length ? <small className="document-list__tags">{document.tags.map((tag) => '#' + tag).join(' ')}</small> : null}
+              <small className="document-list__metadata" title={[document.folder.replaceAll('/', ' / '), document.tags.map((tag) => '#' + tag).join(' ')].filter(Boolean).join(' · ')}>
+                <span>{document.folder ? document.folder.replaceAll('/', ' / ') : new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(document.updatedAt)}</span>
+                {document.tags.length ? <span className="document-list__tags">{document.tags.map((tag) => '#' + tag).join(' ')}</span> : null}
+              </small>
               {query.trim() ? <span className="document-list__excerpt"><Highlight text={documentExcerpt(document.text, terms)} terms={terms} /></span> : null}
             </span>
           </button>
