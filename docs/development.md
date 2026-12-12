@@ -153,7 +153,9 @@ uv run uvicorn backend.main:app --host 127.0.0.1 --port 27860
 
 ### GitHub Pages 建置
 
-`.github/workflows/deploy-pages.yml` 會在推送到 `main` 時自動建置並發布網站，也保留手動發布入口。先在 **Settings → Pages → Build and deployment → Source** 選擇 **GitHub Actions**；需要手動發布時，再到 **Actions → Deploy GitHub Pages → Run workflow** 選擇要發布的分支。部署網址以 workflow 的 `github-pages` environment 顯示結果為準。
+推送到 `main` 時，只有前端原始碼、公開資源、入口頁、套件清單與鎖定檔、TypeScript 或 Vite 設定變更才會自動建置並發布 Pages。只修改後端、測試或文件時，網站維持原版。完整觸發條件見 [deploy-pages.yml](../.github/workflows/deploy-pages.yml)。
+
+首次設定時，在 **Settings → Pages → Build and deployment → Source** 選擇 **GitHub Actions**。需要手動發布時，到 **Actions → Deploy GitHub Pages → Run workflow** 選擇分支。部署網址以 `github-pages` 環境顯示的結果為準。
 
 Pages 使用獨立的 `pages` build mode；一般的 `npm run build` 與 FastAPI 完整版部署不受影響。本機可用以下指令驗證 Pages 產物：
 
@@ -169,22 +171,34 @@ Pages 版在瀏覽器內處理編輯、匯入、草稿、版本記錄、附件�
 
 ### 測試與檢查
 
+日常修改在本機執行相關測試。commit 和 push 都不會自動執行完整測試。需要在 GitHub 重現問題時，從 **Actions → Test → Run workflow** 手動啟動。
+
+完成本機開發環境設定後，安裝測試依賴與前端指定版本的 Chromium。Python 和前端的 Playwright 可能需要不同版本的瀏覽器。
+
 ```bash
 uv pip install pytest httpx
-uv run pytest
-cd frontend
-npm run lint
-npm run build
-npm run build:pages
-npm run test:ui
-npm run test:shared
+(cd frontend && npx playwright install chromium --only-shell)
 ```
 
-Linux 測試程序應使用與正式服務相同的 SQLite 函式庫。若服務設定了 `LD_PRELOAD` 或 `LD_LIBRARY_PATH`，執行 pytest 和 Playwright 時也帶入相同設定，並以上方指令確認版本。這次驗收使用 SQLite 3.53.3；3.51.1 曾讓文件 API 卡住，當時健康檢查仍回應正常。
+在專案根目錄依修改範圍選用下列指令。
 
-介面測試會啟動隔離 SQLite 與本機預覽；`test:shared` 驗證 Ctrl+S、跨瀏覽器共用、舊資料合併及三篇文件側欄。其他介面測試驗證版本還原、下載、鍵盤操作與手機版面；需先備妥 Playwright Chromium 瀏覽器（`npx playwright install chromium`）。
+```bash
+# 日常修改可只驗證受影響的功能
+./scripts/verify.sh backend tests/test_workspace.py
+./scripts/verify.sh ui tests/html-runtime-dynamic-content.spec.ts
+./scripts/verify.sh shared tests/quick-capture.spec.ts
 
-若測試用的 `5188`（一般介面）或 `5187`（共用工作區）已被其他專案使用，可設定 `MARKWORD_TEST_PORT` 指定另一個埠。使用既有 Chromium 時，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定執行檔。`.github/workflows/test.yml` 會在 `main` 推送或手動觸發時執行後端測試、兩種前端建置、lint 與 Playwright 測試。
+# 完整驗證
+./scripts/verify.sh
+```
+
+不帶參數時，腳本依序執行 pytest、ESLint、完整版與 Pages 版建置、一般介面及共用工作區測試。`backend` 後的參數會傳給 pytest，`ui` 和 `shared` 後的參數會傳給對應的 Playwright 測試。建置、資料庫與匯出檔使用獨立暫存目錄，不會覆寫服務中的 `frontend/dist`。成功後自動清除，失敗時印出保留紀錄的路徑。
+
+Linux 測試程序應使用與正式服務相同的 SQLite 函式庫。若服務設定了 `LD_PRELOAD` 或 `LD_LIBRARY_PATH`，請在測試前帶入相同設定，並依 [SQLite 相容性](#sqlite-相容性) 確認版本。未設定 `LD_PRELOAD` 時，驗證腳本會使用 `.venv/lib/` 內提供的 `libsqlite3.so.*`（若有）。
+
+介面測試會啟動隔離的 SQLite 資料庫與本機預覽。`test:shared` 涵蓋 Ctrl+S、跨瀏覽器共用與舊資料合併。`test:ui` 涵蓋版本還原、下載、鍵盤操作與手機版面。
+
+若測試用的 `5188`（一般介面）或 `5187`（共用工作區）已被其他專案使用，可設定 `MARKWORD_TEST_PORT` 指定另一個埠。使用既有 Chromium 時，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定執行檔。
 
 ## 匯出處理與資源限制
 
