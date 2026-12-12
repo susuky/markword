@@ -76,6 +76,19 @@ test('keyboard controls, native dialogs, and resizing remain usable', async ({ p
   await expect(page.locator('.markdown-body h1')).toHaveText('Focused writing')
 })
 
+test('the toolbar fits beside the document library at the narrowest desktop width', async ({ page }) => {
+  await page.setViewportSize({ width: 901, height: 708 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Documents', exact: true }).click()
+  await expect(page.getByRole('complementary', { name: 'Documents' })).toBeVisible()
+  const tools = page.getByRole('navigation', { name: 'Workspace tools' })
+  await expect(tools.getByRole('button', { name: 'Templates' })).toBeInViewport({ ratio: 1 })
+  const sync = tools.getByRole('button', { name: 'Toggle synchronized scrolling' })
+  await expect(sync).toBeInViewport({ ratio: 1 })
+  await sync.click()
+  await expect(sync).toHaveAttribute('aria-pressed', 'false')
+})
+
 test('mobile outline, preview, assets, and language controls remain reachable', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await page.emulateMedia({ reducedMotion: 'reduce' })

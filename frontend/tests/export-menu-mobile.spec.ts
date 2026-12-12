@@ -9,6 +9,8 @@ test('short-phone export keeps common formats visible and preserves download, la
   const trigger = page.getByRole('button', { name: 'Export', exact: true })
   const menu = page.getByRole('dialog', { name: 'Download and export', exact: true })
   await trigger.click()
+  await expect(menu.getByText('Layouts apply to HTML and PDF', { exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(menu.getByRole('button', { name: /^Portable HTML/ }).getByText('Embeds editable source and local assets')).toBeInViewport({ ratio: 1 })
   for (const format of ['Markdown', 'Portable HTML', 'PDF', 'Word']) {
     const button = menu.getByRole('button', { name: new RegExp('^' + format + '(?: |$)') })
     await expect(button).toBeInViewport({ ratio: 1 })

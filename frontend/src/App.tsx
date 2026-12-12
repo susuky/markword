@@ -19,7 +19,7 @@ import { ActivityRail } from './components/ActivityRail'
 import { AssetPanel } from './components/AssetPanel'
 import { CommandPalette, type CommandAction } from './components/CommandPalette'
 import { EditorPane, type EditorHandle } from './components/EditorPane'
-import { DocumentPanel } from './components/DocumentPanel'
+import { DocumentPanel, type DocumentPanelHandle } from './components/DocumentPanel'
 import { PasteHtmlDialog } from './components/PasteHtmlDialog'
 import { extractPastedHtml } from './aiHtmlImport'
 import { RenameDocumentDialog } from './components/RenameDocumentDialog'
@@ -72,7 +72,7 @@ import {
   type StoredAsset,
   type StoredDraft,
 } from './storage'
-import { isThemeName } from './themeConfig'
+import { EXPORT_STYLES, isThemeName } from './themeConfig'
 import { DEFAULT_EXPORT_SETTINGS, normalizeExportSettings } from './exportSettings'
 import { portableHtml } from './portableHtml'
 import { mergeTextEdit } from './textChanges'
@@ -144,7 +144,10 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const [previewTypography, setPreviewTypography] = useState(() => normalizePreviewTypography(
     loadPreference<unknown>('preview-typography', DEFAULT_PREVIEW_TYPOGRAPHY),
   ))
-  const [exportStyle, setExportStyle] = useState<ExportStyleName>(() => loadPreference('export-style', 'Classic'))
+  const [exportStyle, setExportStyle] = useState<ExportStyleName>(() => {
+    const style = loadPreference<ExportStyleName>('export-style', 'Classic')
+    return typeof style === 'string' && Object.hasOwn(EXPORT_STYLES, style) ? style : 'Classic'
+  })
   const [exportSettings, setExportSettings] = useState(() => normalizeExportSettings(loadPreference<unknown>('export-settings', DEFAULT_EXPORT_SETTINGS)))
   const [exportPreviewOpen, setExportPreviewOpen] = useState(false)
   const [exporting, setExporting] = useState<'pdf' | 'docx' | null>(null)
@@ -245,6 +248,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     }
   }, [hydrated])
 
+  const documentPanelRef = useRef<DocumentPanelHandle>(null)
   const editorRef = useRef<EditorHandle>(null)
   const previewRef = useRef<PreviewHandle>(null)
   const htmlPreviewRef = useRef<HtmlPreviewHandle>(null)
@@ -945,6 +949,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     setFileBusy('opening')
     try {
       await readCurrentSource()
+      if (persistence !== persistenceRef.current) throw new DocumentActionError(t('Your document changed while switching. Your edits are kept; try again.'))
       const version = documentVersionRef.current
       const current = currentDocumentRef.current
       persistence.update(current.markdown, { theme: current.theme, mode: current.mode, importSummary: current.importSummary, name: current.name })
@@ -1011,9 +1016,31 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     } catch (error) { showNotice((error as Error).message) }
   }
 
-  const createDocument = useCallback(() => runDocumentAction(async (_draft, select) => {
-    await select((await createWorkspaceDocument('', { mode: 'markdown', theme: currentDocumentRef.current.theme, name: null })).id)
-  }), [runDocumentAction])
+  const newDocumentAction = useCallback((copyFrom?: string) => {
+    const create = async (draft: StoredDraft) => {
+      if (!copyFrom) return createWorkspaceDocument('', { mode: 'markdown', theme: currentDocumentRef.current.theme, name: null })
+      if (copyFrom === documentId) return draft // copyCurrent already saved the latest edits as a copy.
+      const original = await getCurrentDraft(copyFrom)
+      if (!original || original.trashedAt) throw new DocumentActionError(t('Document not found'))
+      return createWorkspaceDocument(original.content, { ...original.metadata, name: t('Copy of {name}', { name: storedDocumentName(original) }).slice(0, 120) })
+    }
+    // Retrying a failed read must reopen the draft already saved by this click.
+    let createdId: string | undefined
+    return () => runDocumentAction(async (draft, select) => {
+      createdId ??= (await create(draft)).id
+      await select(createdId)
+      if (copyFrom) return
+      // The library may be closed or about to unmount on mobile.
+      savePreference('document-search', '')
+      savePreference('document-filters', {})
+      documentPanelRef.current?.resetFilters()
+    }, { copyCurrent: !createdId && copyFrom === documentId })
+  }, [documentId, runDocumentAction, t])
+
+  const createDocument = useCallback(() => {
+    const create = newDocumentAction()
+    void create().catch((error: Error) => showNotice(error.message))
+  }, [newDocumentAction, showNotice])
 
   const openPastedHtml = useCallback(async (html: string) => {
     await runDocumentAction(async (_draft, select) => {
@@ -1040,14 +1067,6 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     }, { allowPending: true })
     if (query) setLibrarySearch({ id, query })
   }
-
-  const duplicateDocument = (id: string) => runDocumentAction(async (draft, select) => {
-    if (id === documentId) { await select(draft.id); return }
-    const original = await getCurrentDraft(id)
-    if (!original || original.trashedAt) throw new DocumentActionError(t('Document not found'))
-    const copy = await createWorkspaceDocument(original.content, { ...original.metadata, name: t('Copy of {name}', { name: storedDocumentName(original) }).slice(0, 120) })
-    await select(copy.id)
-  }, { copyCurrent: id === documentId })
 
   const renameCurrentDocument = (nextName: string) => runDocumentAction(async (draft) => {
     const trimmed = nextName.trim().slice(0, 120)
@@ -1157,7 +1176,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     { id: 'documents', label: t('Documents'), description: t('Find and switch between saved documents'), keywords: 'notes workspace library 文件 工作區', run: () => { setImportSummaryOpen(false); setStatsOpen(false); setDocumentsOpen(true) } },
     { id: 'templates', label: t('Templates'), keywords: 'class notes reading study 模板 課堂 筆記', run: () => setTemplatesOpen(true) },
     { id: 'paste-html', label: t('Paste HTML'), keywords: 'AI clipboard import code 貼上 人工智慧 HTML 程式碼', run: () => setPasteHtmlDraft('') },
-    { id: 'new-document', label: t('New document'), keywords: 'create blank 新建 文件', run: () => { void createDocument().catch((error: Error) => showNotice(error.message)) } },
+    { id: 'new-document', label: t('New document'), keywords: 'create blank 新建 文件', run: createDocument },
     { id: 'open', label: t('Open document or project'), description: t('Open Markdown, text, Mermaid, Word, HTML, or a Markword ZIP'), keywords: 'file upload import word docx html project 匯入 轉換 檔案 專案', run: () => void loadFile() },
     { id: 'assets', label: t('Manage local assets'), description: t('Images, video, audio, and attachments'), keywords: 'asset media image video attachment 圖片 影片 附件', run: () => { previewRef.current?.captureInsertion(); setAssetsOpen(true) } },
     ...(mode !== 'html' ? [{ id: 'insert-asset', label: t('Insert: Local asset'), description: t('Import files from this device'), keywords: '/ asset media image video attachment 圖片 影片 附件', run: () => { previewRef.current?.captureInsertion(); assetInputRef.current?.click() } }] : []),
@@ -1183,7 +1202,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
     { id: 'snapshot', label: t('Create current revision'), description: t('Save to local revision history'), run: () => void createManualSnapshot() },
     { id: 'revisions', label: t('Open revision history'), description: t('Preview, download, or restore an older revision'), run: () => setRevisionsOpen(true) },
     { id: 'shortcuts', label: t('Show keyboard shortcuts'), run: () => setHelpOpen(true) },
-  ].map((action) => ({ ...action, shortcut: formatShortcut(shortcuts[action.id]) })), [canHideSource, createDocument, createManualSnapshot, downloadHtml, downloadSource, downloadProject, downloadWorkspace, enterFocus, exitFocus, focusMode, loadFile, mode, runInSource, saveDocument, saveFile, searchDocument, setDocumentsOpen, shortcuts, showNotice, showVisualSource, syncEnabled, t, toggleSource, typewriterMode])
+  ].map((action) => ({ ...action, shortcut: formatShortcut(shortcuts[action.id]) })), [canHideSource, createDocument, createManualSnapshot, downloadHtml, downloadSource, downloadProject, downloadWorkspace, enterFocus, exitFocus, focusMode, loadFile, mode, runInSource, saveDocument, saveFile, searchDocument, setDocumentsOpen, shortcuts, showVisualSource, syncEnabled, t, toggleSource, typewriterMode])
 
   const onWorkspaceKeyDown = useCallback((event: KeyboardEvent) => {
     if (!hydrated) return
@@ -1245,7 +1264,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
       }} />
       <ActivityRail mode={mode} documentsOpen={documentsOpen} outlineOpen={!documentsOpen && !outlineCollapsed} mobileOutlineOpen={mobileOutlineOpen}
         busy={documentBusy || Boolean(fileBusy) || assetBusy || Boolean(clientExporting)} assetsCount={assets.length}
-        onCreate={() => void createDocument().catch((error: Error) => showNotice(error.message))}
+        onCreate={createDocument}
         onDocuments={() => { setImportSummaryOpen(false); setStatsOpen(false); setDocumentsOpen(!documentsOpen); setMobileOutlineOpen(false) }}
         onOutline={() => {
           setDocumentsOpen(false)
@@ -1256,9 +1275,9 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
         onLanguage={() => setLocale(locale === 'en' ? 'zh-TW' : 'en')} onHelp={() => setHelpOpen(true)} />
       <div className="workspace-sidebar">
         {mode === 'markdown' && mobileOutlineOpen ? <button className="outline-scrim" type="button" aria-label={t('Collapse document outline')} onClick={() => setMobileOutlineOpen(false)} /> : null}
-        {documentsOpen ? <DocumentPanel currentId={documentId} busy={Boolean(fileBusy) || assetBusy || Boolean(clientExporting)} onClose={closeDocuments}
-          onCreate={createDocument} onOpen={openDocument} onDuplicate={duplicateDocument} onRename={renameDocument} onOrganize={organizeDocument} onTrash={trashDocument} onRestore={restoreDocument}
-          onSaveCopy={persistenceStatus === 'conflict' ? () => duplicateDocument(documentId) : undefined} /> : null}
+        {documentsOpen ? <DocumentPanel ref={documentPanelRef} currentId={documentId} busy={Boolean(fileBusy) || assetBusy || Boolean(clientExporting)} onClose={closeDocuments}
+          newDocumentAction={newDocumentAction} onOpen={openDocument} onRename={renameDocument} onOrganize={organizeDocument} onTrash={trashDocument} onRestore={restoreDocument}
+          hasConflict={persistenceStatus === 'conflict'} /> : null}
         {mode === 'markdown' && !documentsOpen ? <OutlinePanel mobileOpen={mobileOutlineOpen} onMobileClose={() => setMobileOutlineOpen(false)} headings={headings} collapsed={outlineCollapsed} activeLine={activeLine} onCollapsedChange={setOutlineCollapsed} onJump={(line) => {
           if (visualEditing && !showVisualSource) {
             setMobileOutlineOpen(false)

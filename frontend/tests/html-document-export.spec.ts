@@ -146,6 +146,8 @@ test('HTML settings preview uses the same page content and export settings', asy
   const editable = page.frameLocator('iframe[title="HTML page preview"]')
   await editable.locator('h1 [contenteditable]').first().fill('Edited report')
   await page.getByRole('button', { name: 'Export', exact: true }).click()
+  await expect(page.getByText('Embeds local images, styles and scripts', { exact: true })).toBeVisible()
+  await expect(page.getByText('Layouts apply to HTML and PDF', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: /^Export settings and preview/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Export settings and preview', exact: true })
   await expect(dialog).toBeVisible()

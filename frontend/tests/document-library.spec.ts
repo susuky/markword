@@ -144,6 +144,25 @@ test('document links open the intended note and HTML title/stat text stay readab
   await linked.close()
 })
 
+test('mobile Escape dismisses only the filter menu and keeps the localized folder name', async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await seed(request, 'current', '# 筆記')
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Switch to Traditional Chinese', exact: true }).click()
+  await page.locator('.activity-rail .documents-trigger').click()
+  const dialog = page.getByRole('dialog', { name: '文件', exact: true })
+  const trigger = dialog.getByRole('button', { name: '文件篩選', exact: true })
+  await trigger.click()
+  await dialog.getByRole('combobox', { name: '依資料夾篩選' }).selectOption({ label: '未分類' })
+  await dialog.getByRole('button', { name: '完成', exact: true }).press('Escape')
+  await expect(dialog).toBeVisible()
+  await expect(trigger).toBeFocused()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await expect(trigger).toHaveAttribute('title', '文件篩選 · 未分類')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+})
+
 test('mobile library searches, organizes and opens a note without clipping or a lingering dialog', async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await seed(request, 'current', '# First note\n\nCurrent content.')

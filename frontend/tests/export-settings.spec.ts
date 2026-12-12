@@ -13,6 +13,14 @@ async function downloadedText(download: Download) {
   return Buffer.concat(chunks).toString()
 }
 
+test('an invalid saved layout still opens the editor with the default layout', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('markword.preference.export-style', 'null'))
+  await page.goto('/')
+  await page.locator('.cm-content').fill('# Default layout')
+  await openSettings(page)
+  await expect(page.getByLabel('Document layout', { exact: true })).toHaveValue('Classic')
+})
+
 test('settings affect the real HTML, preview, PDF and Word requests and survive reload', async ({ page }) => {
   const requests: Record<string, unknown>[] = []
   await page.route('**/api/export/*', async (route) => {
@@ -21,7 +29,7 @@ test('settings affect the real HTML, preview, PDF and Word requests and survive 
   })
   await page.goto('/')
   await expect(page.locator('.cm-content')).toBeEditable()
-  const source = '# Layout check\n\nReadable **body text**.\n'
+  const source = '# Layout check\n\nReadable **body text**.\n\n[unused]: https://example.com/source-only\n'
   await page.locator('.cm-content').fill(source)
   await openSettings(page)
   await page.getByLabel('Paper size', { exact: true }).selectOption('Letter')
@@ -31,6 +39,7 @@ test('settings affect the real HTML, preview, PDF and Word requests and survive 
   await page.getByLabel('Document layout', { exact: true }).selectOption('Editorial')
   const preview = page.frameLocator('iframe[title="Export appearance"]')
   await expect(preview.locator('h1')).toHaveText('Layout check')
+  await expect(preview.locator('.document')).not.toContainText('https://example.com/source-only')
   await expect(preview.locator('.document')).toHaveCSS('font-size', '24px')
   await expect.poll(() => preview.locator('html').evaluate((element) => element.innerHTML)).toContain('@page{size:Letter;margin:11mm}')
   await page.getByRole('button', { name: 'Done', exact: true }).click()
@@ -59,6 +68,7 @@ test('settings affect the real HTML, preview, PDF and Word requests and survive 
   await expect(page.getByLabel('Paper size', { exact: true })).toHaveValue('Letter')
   await expect(page.getByLabel('Page margin (mm)', { exact: true })).toHaveValue('11')
   await expect(page.getByLabel('Body font size (px)', { exact: true })).toHaveValue('24')
+  await expect(page.getByLabel('Document layout', { exact: true })).toHaveValue('Editorial')
   await page.getByRole('button', { name: 'Reset export settings', exact: true }).click()
   await expect(page.getByLabel('Paper size', { exact: true })).toHaveValue('A4')
   await expect(page.getByLabel('Page margin (mm)', { exact: true })).toHaveValue('18')
@@ -87,6 +97,8 @@ test('mobile settings in Traditional Chinese fit, keep workspace inert and retur
   await page.locator('.cm-content').fill('# 中文匯出\n\n文件內容。')
   await page.getByRole('button', { name: 'Switch to Traditional Chinese', exact: true }).click()
   await page.getByRole('button', { name: '匯出', exact: true }).click()
+  await expect(page.getByText('版型適用於 HTML 與 PDF', { exact: true })).toBeVisible()
+  await expect(page.getByText('內含可編輯原文與本機附件', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: /^匯出設定與預覽/ }).click()
   const dialog = page.getByRole('dialog', { name: '匯出設定與預覽' })
   await expect(dialog).toBeVisible()

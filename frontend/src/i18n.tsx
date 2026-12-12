@@ -6,7 +6,6 @@ type Variables = Record<string, string | number>
 const LOCALE_KEY = 'markword.preference.locale'
 
 const ZH_TW: Record<string, string> = {
-  'Includes local assets': '內含本地素材',
   'ZIP archives': 'ZIP 封存檔',
   'Document + used assets': '文件與使用到的素材',
   'Could not download {count} resources. Add these files in a project ZIP.': '有 {count} 個資源未能下載，請將這些檔案一併放入專案 ZIP。',
@@ -17,7 +16,7 @@ const ZH_TW: Record<string, string> = {
   'Select all text': '全選文字',
   "Source": "原始碼",
   "Source and writing": "原始碼與書寫",
-  "Embeds local images, styles and scripts": "內含本地圖片、樣式與程式",
+  "Embeds local images, styles and scripts": "內含本機圖片、樣式與指令碼",
   "All documents ZIP": "全部文件 ZIP",
   "Documents, folders, tags and local assets": "文件、資料夾、標籤與本地資源",
   "All documents ZIP downloaded": "已下載全部文件 ZIP",
@@ -388,7 +387,7 @@ const ZH_TW: Record<string, string> = {
   'Markdown downloaded': 'Markdown 已下載',
   'Download portable HTML': '下載可攜 HTML',
   'Portable HTML': '可攜 HTML',
-  'Embeds the {style} layout, editable source and local assets': '內嵌「{style}」版型、可編輯原文與本機附件',
+  'Embeds editable source and local assets': '內含可編輯原文與本機附件',
   'Read offline or reopen with editable source and local assets': '可離線閱讀，也可重新開啟原文與本機附件',
   'Embedded styles for offline reading': '內嵌樣式，可離線閱讀',
   'Embedded styles and local assets for offline reading': '內嵌樣式與本機資產，可離線閱讀',

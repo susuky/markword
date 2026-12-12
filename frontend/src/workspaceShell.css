@@ -226,6 +226,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .view-mode-trigger { min-width: 66px; padding-inline: 8px; }
   .document-mode { width: 118px; }
 }
+@container workspace-tools (max-width: 600px) {
+  .templates-trigger > span { display: none; }
+}
 @media (min-width: 901px) {
   .app-shell[data-document-mode="markdown"]:not(.is-focus-mode) .editor-host .cm-content { padding-top: calc(var(--preview-inset) + 28px + 1px); }
 }
@@ -322,7 +325,6 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .is-focus-mode .html-workbench, .is-focus-mode .html-workbench.has-settings { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
 .is-focus-mode .html-empty-canvas { inset-inline-start:0; }
 .templates-trigger { white-space:nowrap; }
-@media(max-width:700px) { .templates-trigger > span { display:none; } }
 
 @media (max-width: 900px) {
   .mobile-tool-menu { display: block; flex: none; }

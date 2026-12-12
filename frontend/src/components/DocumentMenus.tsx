@@ -106,7 +106,6 @@ export function ExportMenu({ mode, disabled, exporting, clientExporting, exportS
   const wordHint = mode !== 'html' || IS_STATIC_DEPLOYMENT
     ? IS_STATIC_DEPLOYMENT ? t('Word export is not available in this edition.') : hasAssets ? t('Supports PNG, JPEG, GIF, WebP and BMP images') : t('Uses the current palette and remains editable')
     : ''
-  const htmlHint = mode === 'html' ? t('Embeds local images, styles and scripts') : t('Embeds the {style} layout, editable source and local assets', { style: t(EXPORT_STYLES[exportStyle].label) })
   return (
     <ToolbarMenu primary disabled={busy} label={t(busy ? 'Preparing download…' : 'Export')} trigger={<><Download size={17} aria-hidden="true" /><span>{t(busy ? 'Preparing download…' : 'Export')}</span></>}>
       {(close) => <div className="export-menu" role="dialog" aria-label={t('Download and export')}>
@@ -115,10 +114,11 @@ export function ExportMenu({ mode, disabled, exporting, clientExporting, exportS
           <button type="button" disabled={disabled} aria-label={t('Export settings and preview')} title={t('Export settings and preview')} onClick={() => { close(); onPreview() }}><Settings2 size={18} aria-hidden="true" /><span>{t('Preview')}</span></button>
         </div>
         {mode !== 'html' ? <details className="export-style-picker">
-          <summary title={t('Layouts apply to HTML and PDF')}>
+          <summary>
             <span>{t('Document layout')}</span>
             <strong>{t(EXPORT_STYLES[exportStyle].label)}</strong>
             <ChevronDown size={16} aria-hidden="true" />
+            <small>{t('Layouts apply to HTML and PDF')}</small>
           </summary>
           <div>{(Object.keys(EXPORT_STYLES) as ExportStyleName[]).map((name) => <button key={name} type="button" className={name === exportStyle ? 'is-selected' : ''} aria-pressed={name === exportStyle} onClick={() => onStyleChange(name)}>
             <strong>{t(EXPORT_STYLES[name].label)}</strong><small>{t(EXPORT_STYLES[name].description)}</small>
@@ -128,7 +128,10 @@ export function ExportMenu({ mode, disabled, exporting, clientExporting, exportS
           <span>{t('Document formats')}</span>
           {onSaveAs ? <button type="button" disabled={disabled} aria-label={t('Save as…') + ' ' + t('Choose a file name and location')} onClick={() => { close(); onSaveAs() }}><Save size={18} aria-hidden="true" /><span><strong>{t('Save as…')}</strong></span></button> : null}
           <button type="button" disabled={disabled} aria-label={(mode === 'html' ? 'HTML' : t(DOCUMENT_MODES[mode].label)) + ' ' + t('Keep the editable source')} onClick={() => { close(); onSource() }}><FileDown size={18} aria-hidden="true" /><span><strong>{mode === 'html' ? 'HTML' : t(DOCUMENT_MODES[mode].label)}</strong></span></button>
-          <button type="button" disabled={disabled} aria-label={t('Portable HTML') + ' ' + htmlHint} title={htmlHint} onClick={() => { close(); onHtml() }}><Code2 size={18} aria-hidden="true" /><span><strong>{t('Portable HTML')}</strong><small>{t('Includes local assets')}</small></span></button>
+          <button type="button" disabled={disabled} onClick={() => { close(); onHtml() }}>
+            <Code2 size={18} aria-hidden="true" />
+            <span><strong>{t('Portable HTML')}</strong><small>{mode === 'html' ? t('Embeds local images, styles and scripts') : t('Embeds editable source and local assets')}</small></span>
+          </button>
           <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} aria-label={'PDF' + (pdfHint ? ' ' + pdfHint : '')} title={pdfHint || undefined} onClick={() => { close(); onExport('pdf') }}><Download size={18} aria-hidden="true" /><span><strong>PDF</strong>{IS_STATIC_DEPLOYMENT ? <small>{pdfHint}</small> : null}</span></button>
           <button type="button" disabled={disabled || IS_STATIC_DEPLOYMENT} aria-label={'Word' + (wordHint ? ' ' + wordHint : '')} title={wordHint || undefined} onClick={() => { close(); onExport('docx') }}><FileText size={18} aria-hidden="true" /><span><strong>Word</strong>{IS_STATIC_DEPLOYMENT ? <small>{wordHint}</small> : null}</span></button>
           {hasAssets && !IS_STATIC_DEPLOYMENT ? <span>{t('For video, audio and other attachments, use a ZIP.')}</span> : null}
