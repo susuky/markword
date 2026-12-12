@@ -241,6 +241,7 @@ test('a static copy keeps the rendered report, permits literal edits and leaves 
   const confirmation = page.getByRole('dialog')
   await expect(confirmation).toContainText('The original document stays unchanged.')
   await confirmation.getByRole('button', { name: 'Create static copy', exact: true }).click()
+  await expect(page.locator('.document-heading')).toContainText('Regional report — Static copy')
   await expectReport(preview(page), 6)
   await expect(preview(page).locator('script')).toHaveCount(0)
   await preview(page).locator('#rows tr').first().locator('td').nth(1).locator('[contenteditable]').fill('12')

@@ -169,6 +169,10 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
   const snapshotRef = useRef<{ source: string; snapshot: HtmlRenderSnapshot } | null>(null)
   const scripted = hasHtmlScripts(value)
   const runtimeRef = useRef<HtmlRuntimePreviewHandle>(null)
+  const closingCapture = useRef<Promise<string> | null>(null)
+  useEffect(() => {
+    if (!interactive) closingCapture.current = null
+  }, [interactive])
   const runtimeShortcuts = useMemo(() => [...new Set([...Object.values(DEFAULT_SHORTCUTS), ...Object.values(shortcuts)].filter(Boolean))], [shortcuts])
   const acceptRuntimeSnapshot = (snapshot: HtmlRenderSnapshot, explicit = false) => {
     const previous = valueRef.current
@@ -181,8 +185,19 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
     return next
   }
   const flushRuntime = async () => {
-    if (runtimeRef.current) return acceptRuntimeSnapshot(await runtimeRef.current.capture(), true)
-    return valueRef.current
+    // Save and export cannot request another reply from a frame about to unmount.
+    if (!runtimeRef.current) return valueRef.current
+    return closingCapture.current ?? acceptRuntimeSnapshot(await runtimeRef.current.capture(), true)
+  }
+  const leaveRuntime = async () => {
+    closingCapture.current = flushRuntime()
+    try {
+      await closingCapture.current
+      setInteractive(false)
+    } catch (error) {
+      closingCapture.current = null
+      throw error
+    }
   }
   const captureExport = async () => {
     const source = await flushRuntime()
@@ -194,8 +209,7 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
   }
   const openSearch = (query?: string) => {
     void (async () => {
-      if (runtimeRef.current) { await flushRuntime(); snapshotRef.current = null }
-      setInteractive(false)
+      if (interactive) { await leaveRuntime(); snapshotRef.current = null }
       setSettingsOpen(false)
       setLink(null)
       setSearchQuery(query)
@@ -823,8 +837,11 @@ export function HtmlPreview({ value, onChange, onSave, onOpenFile, onUndo, onRed
       </select>}
       {scripted && <>
         <button type="button" className="toolbar-button html-mode-toggle" aria-label={t(interactive ? 'Edit page' : 'Interactive preview')} aria-pressed={interactive} onClick={async () => {
-          try { if (interactive) await flushRuntime(); setRendering(false); setInteractive(!interactive) }
-          catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save. Try again.') }
+          try {
+            if (interactive) await leaveRuntime()
+            else setInteractive(true)
+            setRendering(false)
+          } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save. Try again.') }
         }}>{interactive ? <Pencil size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}<span>{t(interactive ? 'Edit page' : 'Interactive preview')}</span><span className="html-mode-label-compact" aria-hidden="true">{t(interactive ? 'Edit' : 'Interact')}</span></button>
         <button type="button" className="toolbar-button" aria-label={t('Data')} aria-expanded={dataOpen} onClick={() => setDataOpen((open) => !open)}><Database size={17} aria-hidden="true" /><span>{t('Data')}</span></button>
         <button type="button" className="toolbar-button" aria-label={t('Create static copy')} disabled={rendering} onClick={() => setConfirmStatic(true)}><FilePlus2 size={17} aria-hidden="true" /><span>{t('Create static copy')}</span></button>

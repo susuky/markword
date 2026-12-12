@@ -210,6 +210,7 @@ test('layout controls remain usable on a narrow screen and picture columns stack
   await openHtml(page)
   await selectBlock(page, '#feature')
   await settings(page).getByLabel('Layout', { exact: true }).selectOption('image-left')
+  await expect(preview(page).locator('#feature')).toHaveAttribute('data-markword-layout', 'image-left')
   await page.setViewportSize({ width: 375, height: 812 })
   await page.getByRole('tab', { name: /^(Write|Preview)$/, exact: true }).click()
   await selectBlock(page, '#feature')

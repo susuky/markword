@@ -37,6 +37,57 @@ async function open(page: Page, content = source) {
   await expect(runtime(page).locator('#items li')).toHaveCount(1)
 }
 
+test('manual Save shows progress before the interactive frame replies and saves its latest value', async ({ page, request }) => {
+  await open(page)
+  const status = page.locator('.save-status')
+  await expect(status).toHaveText('Saved locally')
+  // No input event or prior interaction, so only the explicit capture can save this value.
+  await runtime(page).locator('#memo').evaluate((field: HTMLInputElement) => { field.value = '電費已核對' })
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await expect(save).toBeEnabled()
+  const initialStatus = await save.evaluate((button: HTMLButtonElement) => new Promise(resolve => {
+    // Observe the first commit before the iframe's postMessage can arrive.
+    const observer = new MutationObserver(() => {
+      observer.disconnect()
+      resolve(document.querySelector('.save-status')?.textContent)
+    })
+    observer.observe(button, { attributes: true, attributeFilter: ['disabled'] })
+    button.click()
+  }))
+  expect(initialStatus).toBe('Saving…')
+  await expect(status).toHaveText('Saved locally')
+  const id = new URL(page.url()).searchParams.get('document')
+  expect((await (await request.get('/api/workspace/drafts/' + id)).json()).content).toContain('電費已核對')
+  await page.reload()
+  await page.getByRole('button', { name: 'Interactive preview', exact: true }).click()
+  await expect(runtime(page).locator('#memo')).toHaveValue('電費已核對')
+})
+
+test('export while switching to Edit page keeps the final interactive values', async ({ page }, testInfo) => {
+  await open(page)
+  await runtime(page).locator('#memo').fill('當月')
+  await expect(page.locator('.save-status')).toHaveText('Saved locally')
+  await runtime(page).locator('#memo').evaluate((field: HTMLInputElement) => { field.value = '當月最新' })
+  const pending = page.waitForEvent('download')
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('.html-mode-toggle')!.click()
+    document.querySelector<HTMLButtonElement>('.export-trigger')!.click()
+    // The mode switch receives its reply first. React hasn't unmounted the frame yet.
+    window.addEventListener('message', function exportOnCapture(event) {
+      if (event.data?.kind !== 'snapshot' || !event.data.requestId) return
+      window.removeEventListener('message', exportOnCapture)
+      const portable = Array.from(document.querySelectorAll<HTMLButtonElement>('.export-menu button'))
+        .find(button => button.textContent?.includes('Portable HTML'))
+      portable!.click()
+    })
+  })
+  const file = testInfo.outputPath('portable.html')
+  await (await pending).saveAs(file)
+  const portable = await page.context().newPage()
+  await portable.goto(pathToFileURL(file).href)
+  await expect(portable.locator('#memo')).toHaveValue('當月最新')
+})
+
 test('added and removed list rows survive save, a fresh mobile device and portable export', async ({ page, browser, baseURL }, testInfo) => {
   await open(page)
   const frame = runtime(page)

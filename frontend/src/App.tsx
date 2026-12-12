@@ -277,12 +277,14 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
   const assetInputRef = useRef<HTMLInputElement>(null)
   const countedText = useMemo(() => documentPlainText(markdown, mode), [markdown, mode])
   const { stats, available } = useDebouncedStats(countedText)
-  const saveWarning = persistenceStatus === 'error' || persistenceStatus === 'conflict'
-  const saveLabel = t(persistenceStatus === 'conflict'
+  // Explicit Save still needs the live HTML frame even if the last snapshot was saved.
+  const saveStatus = !IS_STATIC_DEPLOYMENT && fileBusy === 'saving' ? 'saving' : persistenceStatus
+  const saveWarning = saveStatus === 'error' || saveStatus === 'conflict'
+  const saveLabel = t(saveStatus === 'conflict'
     ? IS_STATIC_DEPLOYMENT ? 'Changed in another tab. Download a backup.' : 'Changed elsewhere. Save to keep a copy.'
-    : persistenceStatus === 'saved' ? IS_STATIC_DEPLOYMENT ? 'Saved in this browser' : 'Saved locally'
-      : persistenceStatus === 'error' ? IS_STATIC_DEPLOYMENT ? 'Draft not saved. Download a backup.' : 'Could not save. Try again.'
-        : persistenceStatus === 'saving' ? 'Saving…' : 'Draft not saved')
+    : saveStatus === 'saved' ? IS_STATIC_DEPLOYMENT ? 'Saved in this browser' : 'Saved locally'
+      : saveStatus === 'error' ? IS_STATIC_DEPLOYMENT ? 'Draft not saved. Download a backup.' : 'Could not save. Try again.'
+        : saveStatus === 'saving' ? 'Saving…' : 'Draft not saved')
   const fileDirty = linkedFile && (fileSaveFailed || (linkedFile.editorContent ?? linkedFile.content) !== markdown || linkedFile.mode !== mode)
   const fileSaveLabel = t(fileBusy === 'saving' ? 'Saving file…' : fileDirty ? 'File has unsaved changes' : 'Saved to file')
   const totalLines = Math.max(1, markdown.split('\n').length)
@@ -1411,7 +1413,7 @@ export default function App({ initialDocumentId, documentsOpen, onDocumentsOpenC
         <span className="status-lines">{t('Lines {count}', { count: stats.line_count.toLocaleString(locale) })}</span>
         <div className="save-status-group">
           {linkedFile ? <span className={`file-save-status ${fileDirty ? 'status-warn' : 'status-ok'}`} role="status" title={`${linkedFile.handle.name} · ${fileSaveLabel}`}><Save size={14} aria-hidden="true" /><span className="file-save-status__name">{linkedFile.handle.name}</span><span>{fileSaveLabel}</span></span> : null}
-          <span className={`save-status ${saveWarning ? 'status-warn' : persistenceStatus === 'saved' ? 'status-ok' : ''}`} role="status" title={saveLabel}>{persistenceStatus === 'saved' ? <CheckCircle2 size={14} aria-hidden="true" /> : saveWarning ? <AlertCircle size={14} aria-hidden="true" /> : <Circle size={12} aria-hidden="true" />}<span>{saveLabel}</span></span>
+          <span className={`save-status ${saveWarning ? 'status-warn' : saveStatus === 'saved' ? 'status-ok' : ''}`} role="status" title={saveLabel}>{saveStatus === 'saved' ? <CheckCircle2 size={14} aria-hidden="true" /> : saveWarning ? <AlertCircle size={14} aria-hidden="true" /> : <Circle size={12} aria-hidden="true" />}<span>{saveLabel}</span></span>
         </div>
         {mode !== 'html' && <span className="status-line">{t('Line {line} / {total}', { line: Math.round(activeLine), total: totalLines })}</span>}
 

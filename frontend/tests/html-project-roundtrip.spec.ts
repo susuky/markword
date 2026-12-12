@@ -57,6 +57,7 @@ async function refreshReport(page: Page, heading: string, savedRuns = 1) {
   await expect(runtime(page).locator('#runs')).toHaveText('2')
   await expect(runtime(page).locator('#result')).toHaveText('Total: 840')
   await page.getByRole('button', { name: 'Edit page', exact: true }).click()
+  await expect(page.locator('iframe[title="HTML page preview"]')).toBeVisible()
 }
 async function editHeading(page: Page, title: string) {
   const text = preview(page).locator('h1 [data-markword-edit-text]')

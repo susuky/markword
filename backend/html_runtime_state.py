@@ -106,8 +106,11 @@ def merge_runtime_fields(source: str, values: dict, previous: str = "") -> str:
     state_nodes = [node for node in parsed.elements if node.tag == "script" and STATE in node.attrs]
     if not state_nodes:
         return source
-    states = saved_states(previous)
-    states.update(saved_states(source))
+    # Keep the editor's field and property order. A serialization-only change
+    # would be sent back as a remote edit and reload the live preview.
+    states = saved_states(source)
+    for key, state in saved_states(previous).items():
+        states.setdefault(key, state)
     for key, value in values.items():
         if value is None:
             states.pop(key, None)
@@ -115,7 +118,8 @@ def merge_runtime_fields(source: str, values: dict, previous: str = "") -> str:
             state = json.loads(value)
             if not isinstance(state, dict) or identity(state) != key:
                 raise ValueError("Invalid HTML runtime field")
-            states[key] = state
+            if states.get(key) != state:
+                states[key] = state
         else:
             raise ValueError("Invalid HTML runtime field")
 

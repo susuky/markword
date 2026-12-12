@@ -251,6 +251,21 @@ def test_collaboration_seeds_existing_document_once_across_clients(client):
     assert base64.b64decode(empty.json()["update"]) == b"\x00\x00"
 
 
+def test_sync_does_not_rewrite_unchanged_fields_when_a_row_is_inserted(client):
+    # Re-serializing fields in the previous order reloads the live HTML frame mid-edit.
+    output = '{"tag":"OUTPUT","id":"total","source":"1","key":"2","text":"5"}'
+    page = '<script data-markword-saved-state>[{}]</script><ul id="list"></ul><output id="total">5</output>'
+    assert save(client, "current", page.format(output), metadata={"mode": "html"}).status_code == 200
+    editor, _ = collaboration_document(client)
+    rows = '{"tag":"UL","id":"list","children":"row"},'
+    editor["content"].insert(str(editor["content"]).index(output), rows)
+    current = page.format(rows + output)
+    response = client.post("/api/workspace/drafts/current/sync", json=collaboration_payload(editor))
+    assert response.status_code == 200, response.text
+    assert response.json()["draft"]["content"] == current
+    assert base64.b64decode(response.json()["update"]) == b"\x00\x00"
+
+
 def test_collaboration_merges_concurrent_text_and_metadata_and_retries_idempotently(client):
     save(client, "current", "共同內容 😀\n結尾", metadata={"mode": "markdown"})
     first, _ = collaboration_document(client)
