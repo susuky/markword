@@ -12,6 +12,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,12 +37,19 @@ jobs:
         working-directory: frontend
         run: npx playwright install chromium
       - name: Backend and real export tests
+        if: matrix.shard == 1
         run: python -m pytest -q
-      - name: Frontend checks
+      - name: Lint and build both frontends
+        if: matrix.shard == 1
         working-directory: frontend
         run: |
           npm run lint
           npm run build
           npm run build:pages
-          npm run test:ui
-          npm run test:shared
+      - name: Browser tests
+        working-directory: frontend
+        run: npm run test:ui -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=list
+      - name: Shared workspace tests
+        if: matrix.shard == strategy.job-total
+        working-directory: frontend
+        run: npm run test:shared
